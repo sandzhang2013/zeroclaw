@@ -4,8 +4,6 @@
  * Uses `crypto.randomUUID()` when available (secure contexts: HTTPS or localhost)
  * and falls back to `crypto.getRandomValues()` on plain HTTP, where browsers
  * omit `randomUUID`.
- *
- * Closes #3303, #3261.
  */
 export function generateUUID(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {

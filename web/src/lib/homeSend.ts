@@ -1,3 +1,4 @@
+import { normalizeServerUserContent } from '../contexts/chatHydration.logic.ts';
 import { stripProvideData } from './iframeAsk.ts';
 import type { Locale } from './locale.ts';
 import { sanitizeSessionTitle, stripSessionTitleTimestamp } from './workbenchSession.ts';
@@ -196,13 +197,16 @@ export function parseHomeSkillDisplay(modelText: string): {
   skillLabel?: string;
   visible: string;
 } {
-  const text = stripSessionTitleTimestamp(modelText);
-  if (!text) return { visible: '' };
+  const stripped = stripSessionTitleTimestamp(modelText).trim();
+  if (!stripped) return { visible: '' };
 
-  const zh = text.match(/^请使用技能「([^」]+)」(?:（([^）]+)）)?完成下面的任务。(?:先给出可修改的提纲，确认后再写正文。)?/);
-  const en = text.match(/^Use the skill "([^"]+)"(?: \(([^)]+)\))? for this task\.(?: Give an editable outline first, then write the body after confirmation\.)?/);
+  const zh = stripped.match(/^请使用技能「([^」]+)」(?:（([^）]+)）)?完成下面的任务。(?:先给出可修改的提纲，确认后再写正文。)?/);
+  const en = stripped.match(/^Use the skill "([^"]+)"(?: \(([^)]+)\))? for this task\.(?: Give an editable outline first, then write the body after confirmation\.)?/);
   const header = zh ?? en;
-  if (!header || header.index !== 0) return { visible: text };
+  // No skill header: drop only the labeled runtime prefix. A bracketed
+  // datetime the user typed stays, including one that follows that prefix.
+  if (!header || header.index !== 0) return { visible: normalizeServerUserContent(modelText).trim() };
+  const text = stripped;
 
   const quoted = header[1]?.trim();
   const skillLabel = header[2]?.trim() || quoted;

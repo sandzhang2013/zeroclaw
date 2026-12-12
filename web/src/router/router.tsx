@@ -40,10 +40,11 @@ function RouteFallback() {
   );
 }
 
-/** Config/Logs live on the ops dashboard. Other roles stay on the workbench. */
+/** Config and logs stay on the ops dashboard. A signed-in ordinary user stays
+ * on the workbench. No platform identity means the paired local dashboard. */
 function OpsGate() {
   const user = resolveWorkbenchUser();
-  if (!canOpenDashboard(user?.role)) {
+  if (user && !canOpenDashboard(user.role)) {
     return <Navigate to="/workbench" replace />;
   }
   return <Outlet />;
@@ -60,6 +61,7 @@ export const Router = () => (
           <Route path="/agent" element={<Navigate to="/agents" replace />} />
           <Route path="/agents" element={<AgentsList />} />
           <Route path="/agent/:alias" element={<AgentChat />} />
+          <Route path="/agent/:alias/new" element={<AgentChat />} />
           <Route path="/agent/:alias/workspace" element={<AgentWorkspaceExplorer />} />
           <Route path="/tools" element={<Tools />} />
           <Route path="/mcp-config" element={<McpToolsPage />} />

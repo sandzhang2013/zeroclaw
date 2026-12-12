@@ -1,4 +1,4 @@
-//! HTTP adapter over `zeroclaw_runtime::browse::list_directory`.
+//! HTTP adapter over `zeroclaw_config::browse::list_directory`.
 
 use axum::{
     Json, Router,
@@ -11,7 +11,7 @@ use axum::{
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tower_http::limit::RequestBodyLimitLayer;
-use zeroclaw_runtime::browse::{
+use zeroclaw_config::browse::{
     AGENT_WORKSPACE_UPLOAD_CAP, BrowseEntry, BrowseError, delete_agent_workspace_path_for_user,
     list_agent_workspace_for_user, list_directory, make_agent_workspace_directory_for_user,
     make_directory, move_agent_workspace_path_for_user, read_agent_workspace_file_for_user,
@@ -192,13 +192,14 @@ pub async fn handle_agent_workspace_read(
                     "base64",
                 )
             };
+            let mime = zeroclaw_api::agent::guess_file_mime(&result.path);
             Json(FileReadResponse {
                 path: result.path,
                 size: result.size,
                 is_text: result.is_text,
                 content,
                 encoding,
-                mime: result.mime,
+                mime,
             })
             .into_response()
         }
@@ -297,11 +298,7 @@ fn is_untrusted_svg(mime: &str, filename: &str) -> bool {
 }
 
 fn raw_file_response(result: zeroclaw_runtime::browse::FileReadResult, download: bool) -> Response {
-    let mime = if result.mime.is_empty() {
-        "application/octet-stream".to_string()
-    } else {
-        result.mime.clone()
-    };
+    let mime = zeroclaw_api::agent::guess_file_mime(&result.path);
     let filename = std::path::Path::new(&result.path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -479,7 +476,7 @@ pub async fn handle_agent_workspace_upload(
         Ok(wrote) => Json(serde_json::json!({
             "path": wrote.path,
             "size": wrote.size,
-            "mime": wrote.mime,
+            "mime": zeroclaw_api::agent::guess_file_mime(&wrote.path),
         }))
         .into_response(),
         Err(err) => browse_error_response(err),

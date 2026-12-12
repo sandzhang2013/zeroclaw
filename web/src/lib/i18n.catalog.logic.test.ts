@@ -10,7 +10,7 @@ const srcRoot = path.resolve(here, '..');
 function catalogKeys(body: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const line of body.split('\n')) {
-    const match = line.match(/^\s+'([^']+)':\s*(.*)$/);
+    const match = line.match(/^\s+['"]([^'"]+)['"]:\s*(.*)$/);
     const key = match?.[1];
     const value = match?.[2];
     if (key !== undefined && value !== undefined) out.set(key, value);
@@ -40,7 +40,7 @@ test('dashboard t() keys have Chinese text and keep placeholders', () => {
   const used = new Set<string>();
   for (const file of sourceFiles(srcRoot)) {
     const text = fs.readFileSync(file, 'utf8');
-    for (const match of text.matchAll(/\bt(?:Locale)?\(\s*['"`]([a-zA-Z0-9_.]+)['"`]/g)) {
+    for (const match of text.matchAll(/\bt(?:Locale)?\(\s*['"`]([a-zA-Z0-9_.]+)['"`]\s*[,)]/g)) {
       const key = match[1];
       if (key !== undefined) used.add(key);
     }

@@ -1,15 +1,17 @@
-import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { displayMessageText } from '@/lib/chatMessageText';
+import BrowserVoiceControls from '@/components/BrowserVoiceControls';
+import { memo, useState, useEffect, useRef, useCallback, useMemo, useId } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ArrowUp, Square, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, PanelRightClose, PanelRightOpen, Plus, Mic, Loader2, Pencil, FolderOpen, ImagePlus } from 'lucide-react';
+import { ArrowUp, Square, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, PanelRightClose, PanelRightOpen, Plus, Mic, Loader2, Pencil, FolderOpen, ImagePlus, BarChart2 } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AgentProvider, useAgent, type ChatMessage } from '@/contexts/AgentContext';
+import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
 import { labelForProviderRef, resolveProviderRefArg } from '@/contexts/modelPicker.logic';
 import SessionPicker from '@/components/SessionPicker';
 import { useAvailableAgents, useNavAccess } from '@/hooks/useNavAccess';
 import { NotAvailable } from '@/components/auth/NotAvailable';
 import { Button, Card } from '@/components/ui';
-import ChatWorkspace from '@/pages/ChatWorkspace';
+import DashboardChatWorkspace from '@/pages/DashboardChatWorkspace';
 import { useDraft } from '@/hooks/useDraft';
 import { getLocale, t } from '@/lib/i18n';
 import {
@@ -20,6 +22,8 @@ import {
   parseCommand,
   type CommandSpec,
 } from '@/lib/slashCommands';
+import { awaitsExplicitSend, holdForExplicitSend, releaseExplicitSend } from '@/pages/chatUrlPrompt.logic';
+import { chatInputFocusOwner, nextChatInputRefocus } from '@/pages/chatInputRefocus.logic';
 import ToolCallCard from '@/components/ToolCallCard';
 import { ArtifactCard } from '@/components/ArtifactCard';
 import { OutlineEditModal } from '@/components/OutlineEditModal';
@@ -34,7 +38,7 @@ import { turnKeyAt, type DislikeReason, type TurnVerdict } from '@/lib/turnFeedb
 import { saveTurnFeedback, useTurnFeedback } from '@/lib/useTurnFeedback';
 import { loadQuickPrompts, resolveQuickPromptSend } from '@/lib/quickPrompts';
 import { useQuickPrompts } from '@/lib/useQuickPrompts';
-import { resolveContextBarState } from '@/lib/contextBar';
+import { CONTEXT_BAR_WIDTH, resolveContextBarState } from '@/lib/contextBar';
 import { ApiError, uploadAgentWorkspaceFile, uploadChatImage } from '@/lib/api';
 import { generateUUID } from '@/lib/uuid';
 import {
@@ -66,7 +70,7 @@ import {
 } from '@/lib/steerTurn.logic';
 import { extractMcpToolText, extractToolImages, stripImageMarkers } from '@/lib/chatImages';
 import { ChatImagePreview } from '@/components/ChatImagePreview';
-import { sanitizeSessionTitle, stripSessionTitleTimestamp } from '@/lib/workbenchSession';
+import { sanitizeSessionTitle } from '@/lib/workbenchSession';
 import { composeOutlineContinuePrompt, shouldShowOutlineEditButton } from '@/lib/outlineDraft';
 import { composeInstalledSkillMessage, parseHomeSkillDisplay, titleFromUserMessage, type HomeSkillRef } from '@/lib/homeSend';
 import { stripProvideData } from '@/lib/iframeAsk';
@@ -109,6 +113,12 @@ const markdownComponents: Components = {
     ),
 };
 
+/** Grow the message box to fit its text, up to the height at which it scrolls. */
+function fitComposerHeight(field: HTMLTextAreaElement): void {
+  field.style.height = 'auto';
+  field.style.height = `${Math.min(field.scrollHeight, 200)}px`;
+}
+
 /** Format token count with commas (e.g., 12345 -> "12,345"). */
 function fmtTokens(n: number): string {
   return n.toLocaleString();
@@ -121,6 +131,51 @@ function compactTokens(n: number): string {
   return String(n);
 }
 
+/** Context bar showing window usage, including derived-count provenance. */
+function ContextBar({ contextMaxTokens, contextModelWindow, contextInputTokens, contextInputTokensSource }: {
+  contextMaxTokens: number | null;
+  contextModelWindow: number | null;
+  contextInputTokens: number | null;
+  contextInputTokensSource: string | null;
+}) {
+  const state = resolveContextBarState(
+    contextMaxTokens,
+    contextModelWindow,
+    contextInputTokens,
+  );
+  if (!state) return null;
+
+  const approx = contextInputTokensSource === 'estimate' || contextInputTokensSource === 'calibrated' ? '~' : ' ';
+  const counts = `${t('agent.context_usage')}:${approx}${fmtTokens(state.used).padStart(7)} / ${fmtTokens(state.denominator).padStart(7)}`;
+
+  return (
+    <div className="px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2" style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}>
+      <BarChart2 className="h-3 w-3 shrink-0" style={{ color: 'var(--pc-text-muted)' }} />
+      <span style={{ color: 'var(--pc-text-secondary)' }}>
+        {counts}  [
+        <span
+          aria-hidden="true"
+          data-context-bar-trim={state.trimMarkerIndex ?? undefined}
+          className="inline-flex align-middle mx-[0.15em]"
+          style={{ height: '0.8em', gap: '1px' }}
+        >
+          {Array.from({ length: CONTEXT_BAR_WIDTH }, (_, index) => (
+            <span
+              key={index}
+              style={{
+                width: '0.5em',
+                background: index < state.filled ? 'var(--pc-text-secondary)' : 'var(--pc-hover-strong)',
+                borderLeft: index === state.trimMarkerIndex ? '1px solid var(--pc-text-primary)' : undefined,
+              }}
+            />
+          ))}
+        </span>
+        ] {approx}{state.percent.toFixed(0)}%
+      </span>
+    </div>
+  );
+}
+
 /** Compact context meter for the composer toolbar, next to the model picker. */
 function ContextMeter({
   contextMaxTokens,
@@ -130,6 +185,7 @@ function ContextMeter({
   contextMaxTokens: number | null;
   contextModelWindow: number | null;
   contextInputTokens: number | null;
+  contextInputTokensSource: string | null;
 }) {
   const state = resolveContextBarState(
     contextMaxTokens,
@@ -178,13 +234,7 @@ export default function AgentChat() {
   if (!access.operatorPages) {
     return <ScopedChatWorkspace alias={agentAlias} />;
   }
-  return (
-    <AgentProvider agentAlias={agentAlias}>
-      <div className="flex h-full min-h-0 flex-1 flex-col">
-        <AgentChatInner agentAlias={agentAlias} />
-      </div>
-    </AgentProvider>
-  );
+  return <DashboardChatWorkspace initialAlias={agentAlias} />;
 }
 
 function ScopedChatWorkspace({ alias }: { alias: string }) {
@@ -206,7 +256,7 @@ function ScopedChatWorkspace({ alias }: { alias: string }) {
   if (!allowed.has(alias)) {
     return <NotAvailable access="not-available" />;
   }
-  return <ChatWorkspace initialAlias={alias} allowedAliases={allowed} />;
+  return <DashboardChatWorkspace initialAlias={alias} allowedAliases={allowed} />;
 }
 
 function AvailabilityLoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
@@ -240,6 +290,12 @@ export interface AgentChatStatus {
   preview?: string;
 }
 
+interface ChatUrlRequest {
+  fresh: boolean;
+  prompt: string | null;
+  finish: () => void;
+}
+
 /**
  * Full chat view for a single agent. Must be rendered inside an
  * `<AgentProvider>` (it calls `useAgent()` internally). Exported so the
@@ -265,6 +321,7 @@ export function AgentChatInner({
   userRole,
   userId,
   sessionSkill,
+  urlRequest,
 }: {
   agentAlias: string;
   onStatus?: (s: AgentChatStatus) => void;
@@ -280,6 +337,7 @@ export function AgentChatInner({
   userRole?: string;
   userId?: string;
   sessionSkill?: HomeSkillRef;
+  urlRequest?: ChatUrlRequest;
 }) {
   const {
     messages,
@@ -308,6 +366,7 @@ export function AgentChatInner({
     contextMaxTokens,
     contextModelWindow,
     contextInputTokens,
+    contextInputTokensSource,
     sessionId,
     conversationLimited,
     retryConnection,
@@ -321,6 +380,17 @@ export function AgentChatInner({
   // so this stays open there; the platform role gate is separate.
   const operator = useNavAccess().operatorPages;
   const commands = useMemo(() => commandsFor(operator), [operator]);
+  // The command popover shows while the box holds only a command token (a
+  // single leading '/' with no space yet) that matches at least one command.
+  const commandHintFor = useCallback((value: string): boolean => (
+    /^\/[^/\s]*$/.test(value) && matchCommands(value.slice(1), commands).length > 0
+  ), [commands]);
+  // With one conversation per socket, no socket is open between
+  // conversations, and a message is what opens the next one.
+  const canSend = connected || startsConversationOnSend;
+  // Nothing can be typed while the conversation is connecting, still loading,
+  // or mid-turn.
+  const composerDisabled = !canSend || typing || !hydrated;
 
   // Keyed by conversation, not just alias: with the same agent open in two
   // panes an alias-only key would make both share one draft.
@@ -369,7 +439,7 @@ export function AgentChatInner({
     ),
   );
   const [showModelDropdown, setShowModelDropdown] = useState(false);
-  // Slash-command autocomplete popover (#7137). Shown while the input begins
+  // Slash-command autocomplete popover. Shown while the input begins
   // with a single '/' and the token still matches at least one command.
   const [showCommandHint, setShowCommandHint] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -391,10 +461,12 @@ export function AgentChatInner({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  const modelMenuId = useId();
+  const modelMenuOpen = showModelDropdown && availableModels.length > 0;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const consumedInitialRef = useRef(false);
-  const wasTypingRef = useRef(false);
   const [attachments, setAttachments] = useState<PendingAttach[]>([]);
   const [installedSkill, setInstalledSkill] = useState<InstalledSkillPick | null>(null);
   const attachmentsRef = useRef(attachments);
@@ -415,6 +487,53 @@ export function AgentChatInner({
   useEffect(() => {
     writeInput(draft);
   }, [draftKey, draft, writeInput]);
+
+  const prependToComposer = useCallback((text: string) => {
+    applyInput((typed) => (typed ? `${text}\n${typed}` : text));
+  }, [applyInput]);
+
+  const [caretPendingFor, setCaretPendingFor] = useState<string | null>(null);
+  const urlProgress = useRef<{ request: ChatUrlRequest; outgoingSession: string | null } | null>(null);
+  useEffect(() => {
+    if (!urlRequest) {
+      urlProgress.current = null;
+      return;
+    }
+    const progress = urlProgress.current;
+    if (progress?.request === urlRequest) {
+      if (progress.outgoingSession === null || progress.outgoingSession === sessionId) return;
+    } else if (urlRequest.fresh && !conversationPerSocket) {
+      if (!hydrated) return;
+      if (startNewSession({ keepRunningTurn: true })) {
+        urlProgress.current = { request: urlRequest, outgoingSession: sessionId };
+        return;
+      }
+    }
+    urlProgress.current = { request: urlRequest, outgoingSession: null };
+    if (urlRequest.prompt) {
+      prependToComposer(urlRequest.prompt);
+      holdForExplicitSend(draftKey, urlRequest.prompt);
+      setCaretPendingFor(draftKey);
+    }
+    urlRequest.finish();
+  }, [urlRequest, conversationPerSocket, hydrated, startNewSession, sessionId, draftKey, prependToComposer]);
+
+  useEffect(() => {
+    if (caretPendingFor === null) return;
+    const field = inputRef.current;
+    if (caretPendingFor !== draftKey || !field) {
+      setCaretPendingFor(null);
+      return;
+    }
+    fitComposerHeight(field);
+    if (composerDisabled) return;
+    setCaretPendingFor(null);
+    setShowCommandHint(commandHintFor(field.value));
+    const focused = document.activeElement;
+    if (focused && focused !== document.body && focused !== field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, [caretPendingFor, draftKey, composerDisabled, commandHintFor]);
 
   function startTitleRename() {
     if (!onRenameSession) return;
@@ -444,20 +563,26 @@ export function AgentChatInner({
     ?? (sessionTitle?.trim() || agentAlias);
   // Scroll to bottom on new messages / streaming.
   // Note: WebSocket lifecycle, hydration, and tool_call/tool_result handling
-  // moved to AgentContext (PR #6101). Tool activity is filtered at render
+  // moved to AgentContext. Tool activity is filtered at render
   // time below using `showToolActivity`, not at the message-handler layer.
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, typing, streamingContent, streamingThinking]);
 
+  const refocusArmedRef = useRef(false);
   useEffect(() => {
-    const finished = wasTypingRef.current && !typing;
-    wasTypingRef.current = typing;
-    if (!finished || !connected) return;
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [typing, connected]);
+    const el = inputRef.current;
+    const action = nextChatInputRefocus({
+      armed: refocusArmedRef.current,
+      typing,
+      inputEnabled: canSend && hydrated,
+      inputVisible: el !== null && el.getClientRects().length > 0,
+      focusOwner: chatInputFocusOwner(document.activeElement, document.body, el, null),
+    });
+    if (action === 'arm') refocusArmedRef.current = true;
+    if (action === 'focus' || action === 'skip') refocusArmedRef.current = false;
+    if (action === 'focus') el?.focus();
+  }, [typing, canSend, hydrated]);
 
   // Close model dropdown when clicking outside
   useEffect(() => {
@@ -470,8 +595,28 @@ export function AgentChatInner({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Escape closes the model menu, as it does the conversation picker's, so
+  // keyboard users can dismiss it. An Escape that a React handler or an
+  // earlier `document` listener already took (`preventDefault`), or one that
+  // ends an IME composition, is left alone; dialogs listen on `window`, which
+  // runs after this. Focus goes back to the button only if it was in the
+  // picker (or nowhere), so Escape in the composer doesn't pull focus away.
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      setShowModelDropdown(false);
+      const active = document.activeElement;
+      if (!active || active === document.body || modelDropdownRef.current?.contains(active)) {
+        modelButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [modelMenuOpen]);
+
   /**
-   * Slash-command dispatcher (#7137). Returns true when `trimmed` was handled
+   * Slash-command dispatcher. Returns true when `trimmed` was handled
    * as a command (and therefore must NOT be sent to the model as a prompt).
    * Commands drive existing session primitives — clear/reset and model switch —
    * and surface their feedback as local info messages, never to the gateway.
@@ -492,7 +637,7 @@ export function AgentChatInner({
 
       // Was an alias for /clear, which deleted the conversation. Now that an
       // agent can hold several, "new" means what it says: start another one and
-      // leave this one on the gateway (issue #7543).
+      // leave this one on the gateway.
       case 'new':
         if (!startNewSession()) {
           addLocalMessage(t('agent.sessions_unavailable'));
@@ -544,7 +689,7 @@ export function AgentChatInner({
         }
         const ref = target ?? name;
         // switchModel silently no-ops while another switch is in flight, which
-        // looks like the command was ignored. Surface that state explicitly. #7137
+        // looks like the command was ignored. Surface that state explicitly.
         if (modelLoading) {
           addLocalMessage(t('agent.cmd_model_busy'));
           return true;
@@ -566,6 +711,8 @@ export function AgentChatInner({
     }
   }, [addLocalMessage, clearAllMessages, startNewSession, currentModel, availableModels, modelLabels, switchModel, modelLoading, operator]);
 
+  const [voiceSubmitRequested, setVoiceSubmitRequested] = useState<string | null>(null);
+  const cancelVoiceCapture = useRef<(() => void) | null>(null);
   const handleSend = () => {
     const trimmed = input.trim();
     const ready = attachments.filter((a) => a.status === 'ready');
@@ -601,7 +748,7 @@ export function AgentChatInner({
           ready.map((a) => ({ cwdRel: a.cwdRel, filename: a.filename, mime: a.mime })),
         )
       : text;
-    sendMessage(payload, clampWorkbenchAutonomy(autonomy, maxAutonomy));
+    sendMessage(payload, isWorkbench ? clampWorkbenchAutonomy(autonomy, maxAutonomy) : undefined);
     setInstalledSkill(null);
     setAttachments((prev) => {
       for (const a of prev) {
@@ -613,11 +760,26 @@ export function AgentChatInner({
     setShowCommandHint(false);
     writeInput('');
     clearDraft();
+    releaseExplicitSend(draftKey, input);
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
       inputRef.current.focus();
     }
   };
+
+  useEffect(() => {
+    if (!voiceSubmitRequested) return;
+    setVoiceSubmitRequested(null);
+    if (
+      voiceSubmitRequested === draftKey
+      && !awaitsExplicitSend(draftKey, input)
+      && canSend
+      && (hydrated || startsConversationOnSend)
+      && !typing
+      && input.trim()
+      && !isSlashCommand(input.trim())
+    ) handleSend();
+  });
 
   const addFiles = useCallback(
     async (fileList: File[]): Promise<Array<{ cwdRel: string; filename: string; mime: string }>> => {
@@ -705,7 +867,7 @@ export function AgentChatInner({
         return;
       }
       const payload = ready.length ? composeUploadMessage(text, ready) : text;
-      sendMessage(payload, clampWorkbenchAutonomy(autonomy, maxAutonomy));
+      sendMessage(payload, isWorkbench ? clampWorkbenchAutonomy(autonomy, maxAutonomy) : undefined);
       setAttachments((prev) => {
         for (const a of prev) {
           if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
@@ -728,6 +890,8 @@ export function AgentChatInner({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && showCommandHint) {
+      // Taken here, so the same Escape doesn't also close the model menu.
+      e.preventDefault();
       setShowCommandHint(false);
       return;
     }
@@ -908,7 +1072,7 @@ export function AgentChatInner({
   });
 
   return (
-    /* translate="no" / notranslate (#7057): browser auto-translation (e.g.
+    /* translate="no" / notranslate: browser auto-translation (e.g.
        Chrome → Google Translate) rewrites text nodes into <font> wrappers.
        React reconciliation then trips "Failed to execute 'removeChild' on
        'Node'" and unmounts the view. The crash repro surface spans every
@@ -940,6 +1104,12 @@ export function AgentChatInner({
         void addFiles([...e.dataTransfer.files]);
       }}
     >
+      <ContextBar
+        contextMaxTokens={contextMaxTokens}
+        contextModelWindow={contextModelWindow}
+        contextInputTokens={contextInputTokens}
+        contextInputTokensSource={contextInputTokensSource}
+      />
       {dislikeKey && (
         <DislikeFeedbackDialog
           reason={feedbackEntries.find((entry) => entry.message_key === dislikeKey)?.reason}
@@ -1220,7 +1390,7 @@ export function AgentChatInner({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Tool approval banner — supervised-mode consent prompt (#6522). */}
+      {/* Tool approval banner — supervised-mode consent prompt. */}
       {pendingApproval && (
         <ApprovalBanner pending={pendingApproval} onRespond={respondToApproval} />
       )}
@@ -1313,6 +1483,15 @@ export function AgentChatInner({
                 ))}
               </ul>
             )}
+            <BrowserVoiceControls
+              key={draftKey}
+              captureRef={cancelVoiceCapture}
+              onSilence={() => setVoiceSubmitRequested(draftKey)}
+              messages={messages}
+              hydrated={hydrated}
+              typing={typing}
+              onTranscript={(text) => applyInput((prev) => `${prev}${prev && !/\s$/.test(prev) ? ' ' : ''}${text}`)}
+            />
             <textarea
               ref={inputRef}
               rows={1}
@@ -1328,7 +1507,7 @@ export function AgentChatInner({
               onCompositionStart={() => { isComposingRef.current = true; }}
               onCompositionEnd={() => { isComposingRef.current = false; }}
               placeholder={t(composer.placeholderKey)}
-              disabled={composer.textareaDisabled}
+              disabled={isWorkbench ? composer.textareaDisabled : composerDisabled}
               className="min-w-0 w-full bg-transparent text-sm resize-none text-pc-text placeholder:text-pc-text-muted outline-none focus:outline-none focus-visible:outline-none disabled:opacity-40"
               style={{ minHeight: '2.5rem', maxHeight: '10rem', paddingTop: '2px', paddingBottom: '8px' }}
             />
@@ -1412,9 +1591,12 @@ export function AgentChatInner({
                   {operator ? (
                   <div className="relative" ref={modelDropdownRef}>
                     <button
+                      ref={modelButtonRef}
                       type="button"
                       onClick={() => setShowModelDropdown((v) => !v)}
                       disabled={composer.modelDisabled}
+                      aria-expanded={modelMenuOpen}
+                      aria-controls={modelMenuOpen ? modelMenuId : undefined}
                       className="flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-pc-text-secondary hover:bg-[var(--pc-hover)] hover:text-pc-text disabled:opacity-50"
                     >
                       <span className="max-w-[12rem] truncate">
@@ -1427,7 +1609,7 @@ export function AgentChatInner({
                       <ChevronDown className="h-3 w-3 shrink-0" />
                     </button>
                     {showModelDropdown && availableModels.length > 0 && (
-                      <div className="absolute bottom-[calc(100%+8px)] right-0 z-50 max-h-60 min-w-[200px] overflow-y-auto rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated py-1 shadow-[var(--pc-shadow-md)]">
+                      <div id={modelMenuId} className="absolute bottom-[calc(100%+8px)] right-0 z-50 max-h-60 min-w-[200px] overflow-y-auto rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated py-1 shadow-[var(--pc-shadow-md)]">
                         {availableModels.map((model) => {
                           const isActive = model === currentModel;
                           return (
@@ -1456,7 +1638,12 @@ export function AgentChatInner({
                       <span className="max-w-[12rem] truncate">{currentModel ?? t('agent.model_loading')}</span>
                     </span>
                   )}
-                  <ContextMeter contextMaxTokens={contextMaxTokens} contextModelWindow={contextModelWindow} contextInputTokens={contextInputTokens} />
+                  <ContextMeter
+                    contextMaxTokens={contextMaxTokens}
+                    contextModelWindow={contextModelWindow}
+                    contextInputTokens={contextInputTokens}
+                    contextInputTokensSource={contextInputTokensSource}
+                  />
                 </div>
                 <button
                   type="button"
@@ -1499,19 +1686,11 @@ export function AgentChatInner({
   );
 }
 
-// Channel-user (and some agent) messages arrive with a leading
-// `[YYYY-MM-DD HH:MM:SS TZ]` prefix, or the runtime enrichment
-// `[CURRENT DATE & TIME: …]` stored in session history. The bubble shows its
-// own wall-clock caption; a bracketed datetime mid-message is left intact.
-function stripServerTimestamp(content: string): string {
-  return stripSessionTitleTimestamp(content);
-}
-
 // Each chat message is rendered through this memoized component so that
 // typing into the input does not re-render every existing message (and
 // re-run ReactMarkdown on each one). Keep the prop surface small and pass
 // `isCopied` rather than the parent's full copiedId so only the affected
-// row re-renders when the copy indicator flips. See #5125.
+// row re-renders when the copy indicator flips.
 interface MessageItemProps {
   items?: ChatMessage[];
   idx: number;
@@ -1553,7 +1732,7 @@ function ChatMarkdown({ content, compact }: { content: string; compact: boolean 
 
 function messageModelText(msg: ChatMessage | undefined): string {
   if (!msg) return '';
-  const cleanContent = msg.local || msg.ephemeral ? msg.content : stripServerTimestamp(msg.content);
+  const cleanContent = displayMessageText(msg);
   return msg.role === 'user' ? displayUploadMessage(cleanContent) : cleanContent;
 }
 
