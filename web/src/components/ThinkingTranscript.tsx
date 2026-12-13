@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { t } from '@/lib/i18n';
 import { collapseChatBlankRuns } from '@/lib/chatDisplay';
-import { elapsedThinkingSeconds, shouldFollowThinkingScroll } from '@/lib/thinkingScroll';
+import {
+  elapsedThinkingSeconds,
+  noteThinkingDisclosure,
+  shouldFollowThinkingScroll,
+  thinkingBodyVisible,
+} from '@/lib/thinkingScroll';
 import { thinkingTranscriptClass } from '@/lib/steerTurn.logic';
 
 function useThinkingSeconds(startedAt: number | undefined, frozen: number | undefined): number | undefined {
@@ -55,12 +60,14 @@ export function ThinkingTranscript({
   const shownText = collapseChatBlankRuns(text);
   const ref = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
-  // While the turn is live, the caller decides. After it ends, the body stays
-  // out of the page until a real click. A queued `toggle` from the browser is
-  // not a click — honoring it left the transcript open, and removing the live
-  // height cap then spilled the whole reasoning into the thread.
+  // The button is the only control. A native `<details>` queues `toggle` after
+  // the turn ends and that event used to mount the whole reasoning.
   const [openedByUser, setOpenedByUser] = useState(false);
-  const showBody = live ? open === true : openedByUser;
+  const showBody = thinkingBodyVisible({
+    live,
+    panelOpen: open === true,
+    openedByUser,
+  });
 
   useLayoutEffect(() => {
     if (live) followRef.current = true;
@@ -73,20 +80,26 @@ export function ThinkingTranscript({
   }, [shownText, showBody]);
 
   return (
-    <details
-      className="mb-2"
-      open={showBody}
-      onToggle={(event) => {
-        if (live || !event.nativeEvent.isTrusted) return;
-        setOpenedByUser(event.currentTarget.open);
-      }}
-    >
-      <summary className="text-xs cursor-pointer select-none text-pc-text-muted">
+    <div className="mb-2" data-thinking-transcript="">
+      <button
+        type="button"
+        className="inline cursor-pointer select-none border-0 bg-transparent p-0 text-left text-xs text-pc-text-muted"
+        aria-expanded={showBody}
+        onClick={() => {
+          setOpenedByUser((current) => noteThinkingDisclosure({
+            live,
+            trusted: true,
+            nextOpen: !current,
+            openedByUser: current,
+          }));
+        }}
+      >
         <ThinkingSummary live={live} seconds={shownSeconds} />
-      </summary>
+      </button>
       {showBody ? (
         <pre
           ref={ref}
+          data-thinking-body=""
           onScroll={() => {
             const el = ref.current;
             if (!el) return;
@@ -101,6 +114,6 @@ export function ThinkingTranscript({
           {shownText}
         </pre>
       ) : null}
-    </details>
+    </div>
   );
 }

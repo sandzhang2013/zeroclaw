@@ -4,6 +4,31 @@ export function thinkingPanelOpen(streamedAnswer: string): boolean {
   return streamedAnswer.trim().length === 0;
 }
 
+/** The live caller owns the body. After the turn, only our own button click
+ *  reveals it. The browser's `<details>` toggle is not a source of truth. */
+export function thinkingBodyVisible(input: {
+  live: boolean;
+  panelOpen: boolean;
+  openedByUser: boolean;
+}): boolean {
+  return input.live ? input.panelOpen : input.openedByUser;
+}
+
+/** A disclosure event changes the finished transcript only when the reader
+ *  clicked it. Live turns ignore the event, and so does a queued `toggle`
+ *  that arrives after the turn with `trusted: false`. Honoring that event
+ *  used to leave the body mounted, and dropping the live height cap then
+ *  spilled the whole reasoning into the thread. */
+export function noteThinkingDisclosure(input: {
+  live: boolean;
+  trusted: boolean;
+  nextOpen: boolean;
+  openedByUser: boolean;
+}): boolean {
+  if (input.live || !input.trusted) return input.openedByUser;
+  return input.nextOpen;
+}
+
 /** Whole seconds a thinking stream has been open. At least 1 once it has started. */
 export function elapsedThinkingSeconds(startedAtMs: number, endedAtMs: number): number {
   const span = Math.max(0, endedAtMs - startedAtMs);

@@ -29,6 +29,8 @@ import { ArtifactCard } from '@/components/ArtifactCard';
 import { OutlineEditModal } from '@/components/OutlineEditModal';
 import { ThinkingTranscript } from '@/components/ThinkingTranscript';
 import { thinkingPanelOpen } from '@/lib/thinkingScroll';
+import { isNearBottom, shouldPinTranscript } from '@/pages/agentChatScroll';
+import { bubbleRests, emptyEntrance, noteRestedMessages, type EntranceMemory } from '@/pages/chatEntrance.logic';
 import { collapseChatBlankRuns } from '@/lib/chatDisplay';
 import ApprovalBanner from '@/components/ApprovalBanner';
 import { AutonomySelect } from '@/components/AutonomySelect';
@@ -410,11 +412,15 @@ export function AgentChatInner({
     try { return localStorage.getItem('zeroclaw_show_tool_activity') === '1'; } catch { return false; }
   });
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   // Stick to the latest line only while the reader is already there.
-  // Smooth scrolling on every token restarts mid-animation and reads as jitter.
+  // Assigning scrollTop on every token, or scrolling an ancestor with
+  // scrollIntoView, reads as jitter. The flag ignores the assignment's own event.
   const followTranscriptRef = useRef(true);
+  const pinningTranscriptRef = useRef(false);
+  // The ids on screen when this session finished loading. They must not fade in again.
+  const entranceRef = useRef<EntranceMemory>(emptyEntrance);
+  entranceRef.current = noteRestedMessages(entranceRef.current, hydrated, sessionId, messages);
   const wasTypingRef = useRef(false);
   if (typing && !wasTypingRef.current) followTranscriptRef.current = true;
   wasTypingRef.current = typing;
@@ -535,8 +541,11 @@ export function AgentChatInner({
   // moved to AgentContext. Tool activity is filtered at render
   // time below using `showToolActivity`, not at the message-handler layer.
   useLayoutEffect(() => {
-    if (!followTranscriptRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    const pane = transcriptRef.current;
+    if (!pane || !shouldPinTranscript(followTranscriptRef.current, pane)) return;
+    pinningTranscriptRef.current = true;
+    pane.scrollTop = pane.scrollHeight;
+    pinningTranscriptRef.current = false;
   }, [messages, typing, streamingContent, streamingThinking]);
 
   const refocusArmedRef = useRef(false);
@@ -1258,8 +1267,8 @@ export function AgentChatInner({
         ref={transcriptRef}
         className={chatTranscriptClass(compact)}
         onScroll={(event) => {
-          const el = event.currentTarget;
-          followTranscriptRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          if (pinningTranscriptRef.current) return;
+          followTranscriptRef.current = isNearBottom(event.currentTarget);
         }}
       >
         {messages.length === 0 && !initialPrompt && (
@@ -1324,9 +1333,12 @@ export function AgentChatInner({
                   ? messageModelText(prev[0])
                   : '';
                 const streamingHere = showLive ? idx === groups.length - 1 : idx === streamIndex;
-                const pinnedKey = items.length === 1 ? settledKeysRef.current.get(items[0].id) : undefined;
+                const head = items[0];
+                const pinnedKey = items.length === 1 && head
+                  ? settledKeysRef.current.get(head.id)
+                  : undefined;
                 const rowKey = pinnedKey
-                  ?? (liveKey && items[0]?.id === liveKey ? liveKey : items.map((m) => m.id).join(':'));
+                  ?? (liveKey && head?.id === liveKey ? liveKey : items.map((m) => m.id).join(':'));
                 const anchor = [...items].reverse().find((row) => proseIndex.has(row.id));
                 const anchorIndex = anchor ? proseIndex.get(anchor.id) : undefined;
                 const feedbackKey = streamingHere || anchorIndex == null
@@ -1339,7 +1351,6 @@ export function AgentChatInner({
                 <MessageItem
                   key={rowKey}
                   items={items}
-                  idx={idx}
                   compact={compact}
                   showToolActivity={showToolActivity}
                   isCopied={items.some((m) => copiedId === m.id)}
@@ -1352,7 +1363,11 @@ export function AgentChatInner({
                   onLike={likeTurn}
                   onDislike={setDislikeKey}
                   showSteerHint={steerCaptionVisible(typing, items.some((row) => row.steersNextStep))}
-                  settle={Boolean(pinnedKey) || items[0]?.id === liveKey}
+                  settle={bubbleRests(
+                    entranceRef.current.rested,
+                    items.map((row) => row.id),
+                    Boolean(pinnedKey) || head?.id === liveKey,
+                  )}
                   streaming={streamingHere
                     ? {
                         content: streamingContent,
@@ -1368,7 +1383,6 @@ export function AgentChatInner({
           );
         })()}
 
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Tool approval banner — supervised-mode consent prompt. */}
@@ -1668,7 +1682,6 @@ export function AgentChatInner({
 // row re-renders when the copy indicator flips.
 interface MessageItemProps {
   items?: ChatMessage[];
-  idx: number;
   compact: boolean;
   showToolActivity: boolean;
   isCopied: boolean;
@@ -1778,7 +1791,6 @@ function MessageBody({
 
 const MessageItem = memo(function MessageItem({
   items,
-  idx,
   compact,
   showToolActivity,
   isCopied,
@@ -1805,18 +1817,13 @@ const MessageItem = memo(function MessageItem({
   const isUser = msg.role === 'user';
   const userLong = isUser && (shownContent.includes('\n') || shownContent.length > 40);
   const stamp = rows.at(-1) ?? msg;
-  const enterClass = settle
-    ? ''
-    : isUser
-      ? 'animate-slide-in-right'
-      : 'animate-slide-in-left';
+  const enterClass = settle ? '' : 'animate-chat-arrive';
 
   return (
     <div
       className={`group relative z-0 hover:z-30 flex items-start ${compact ? 'gap-2' : 'gap-3'} ${
         isUser ? 'justify-end' : ''
       } ${enterClass}`}
-      style={settle ? undefined : { animationDelay: `${Math.min(idx * 30, 200)}ms` }}
     >
       {!isUser && !compact && (
         msg.notice ? (
@@ -1843,9 +1850,9 @@ const MessageItem = memo(function MessageItem({
               // token through the committed reply. Swapping nodes repaints the text.
               const unified = !isUser
                 && rows.length === 1
-                && !rows[0].toolCall
-                && !rows[0].notice
-                && (Boolean(rows[0].markdown) || Boolean(streaming));
+                && !msg.toolCall
+                && !msg.notice
+                && (Boolean(msg.markdown) || Boolean(streaming));
               if (!unified) {
                 return (
                   <>
@@ -1888,9 +1895,9 @@ const MessageItem = memo(function MessageItem({
               }
               const liveShell = Boolean(streaming);
               const answerText = liveShell
-                ? messageDisplayText({ role: 'agent', content: streaming?.content ?? '' })
-                : messageDisplayText(rows[0]);
-              const thinkingText = liveShell ? (streaming?.thinking ?? '') : (rows[0].thinking ?? '');
+                ? messageDisplayText({ ...msg, content: streaming?.content ?? '' })
+                : messageDisplayText(msg);
+              const thinkingText = liveShell ? (streaming?.thinking ?? '') : (msg.thinking ?? '');
               return (
                 <div key="prose">
                   {thinkingText.trim() ? (
@@ -1899,7 +1906,7 @@ const MessageItem = memo(function MessageItem({
                       live={liveShell}
                       open={liveShell ? thinkingPanelOpen(streaming?.content ?? '') : false}
                       startedAt={liveShell ? streaming?.startedAt : undefined}
-                      seconds={liveShell ? streaming?.seconds : rows[0].thinkingSeconds}
+                      seconds={liveShell ? streaming?.seconds : msg.thinkingSeconds}
                     />
                   ) : null}
                   {answerText.trim() ? (

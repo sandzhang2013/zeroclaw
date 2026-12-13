@@ -301,6 +301,16 @@ code, kbd, pre {
   animation: slideInUp 0.4s ease-out both;
 }
 
+/* A new chat row fades in place. A sideways slide restarts the thread. */
+@keyframes chat-arrive {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-chat-arrive {
+  animation: chat-arrive 0.16s ease-out both;
+}
+
 .animate-pulse-glow {
   animation: fadeIn 2s ease-in-out infinite;
 }
@@ -765,6 +775,7 @@ code, kbd, pre {
   .animate-slide-in-left,
   .animate-slide-in-right,
   .animate-slide-in-up,
+  .animate-chat-arrive,
   .animate-pulse-glow,
   .animate-float,
   .animate-progress-sweep,

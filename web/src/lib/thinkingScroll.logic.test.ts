@@ -6,8 +6,10 @@ import {
   elapsedThinkingSeconds,
   freezeThinkingClock,
   idleThinkingClock,
+  noteThinkingDisclosure,
   shouldFollowThinkingScroll,
   startThinkingClock,
+  thinkingBodyVisible,
   thinkingPanelOpen,
 } from './thinkingScroll.ts';
 
@@ -15,6 +17,49 @@ test('thinkingPanelOpen stays open until the answer has visible text', () => {
   assert.equal(thinkingPanelOpen(''), true);
   assert.equal(thinkingPanelOpen(' \n\t'), true);
   assert.equal(thinkingPanelOpen('好的'), false);
+});
+
+test('a toggle queued until after the turn cannot unfold the transcript', () => {
+  let openedByUser = false;
+  openedByUser = noteThinkingDisclosure({
+    live: true,
+    trusted: false,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ live: true, panelOpen: true, openedByUser }), true);
+  // The answer has started, so the caller closes the panel. The queued event
+  // still reports open, and it is still not a click.
+  openedByUser = noteThinkingDisclosure({
+    live: true,
+    trusted: false,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ live: true, panelOpen: false, openedByUser }), false);
+  // The turn ends before the browser delivers that same toggle.
+  openedByUser = noteThinkingDisclosure({
+    live: false,
+    trusted: false,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), false);
+  // A real click after the turn is the only way to read it.
+  openedByUser = noteThinkingDisclosure({
+    live: false,
+    trusted: true,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), true);
+  openedByUser = noteThinkingDisclosure({
+    live: false,
+    trusted: true,
+    nextOpen: false,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), false);
 });
 
 test('shouldFollowThinkingScroll stays pinned near the bottom', () => {

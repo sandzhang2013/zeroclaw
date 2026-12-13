@@ -262,34 +262,65 @@ test('a finished answer keeps the markdown node that was already on screen', asy
     const node = mounted.markdown();
     assert.ok(node, 'streaming answer is already markdown');
     assert.equal(node.textContent, 'Hello there');
+    const bubble = node.closest('.group');
+    assert.ok(bubble);
+    assert.equal(bubble.className.includes('animate-slide-in'), false, 'the live bubble does not slide in');
+    assert.equal(bubble.className.includes('animate-chat-arrive'), false, 'the live bubble does not fade in again');
     await mounted.receive(done({ full_response: reply }));
     assert.equal(mounted.markdown(), node, 'ending the turn must not remount the answer');
     assert.equal(node.textContent, 'Hello there');
     assert.equal(node.isConnected, true);
+    assert.equal(node.closest('.group'), bubble, 'ending the turn must not remount the bubble');
+    assert.equal(bubble.className.includes('animate-slide-in'), false, 'the settled bubble does not replay its entrance');
+    assert.equal(bubble.className.includes('animate-chat-arrive'), false, 'ending the turn does not fade the bubble');
   } finally { await mounted.unmount(); }
 });
 
 test('a finished answer collapses the thinking transcript', async () => {
   const mounted = await mountMeter();
   try {
-    await mounted.receive({ type: 'thinking', content: '先把原因想清楚。' });
-    const details = document.querySelector('details');
-    assert.ok(details, 'thinking stays in a disclosure while the answer is still empty');
-    assert.equal((details as HTMLDetailsElement).open, true);
-    // The browser queues a toggle after the panel opens. That event is not a click.
+    const reasoning = '先把原因想清楚。';
+    await mounted.receive({ type: 'thinking', content: reasoning });
+    const widget = document.querySelector('[data-thinking-transcript]');
+    assert.ok(widget, 'thinking stays in one disclosure while the answer is still empty');
+    assert.equal(widget.querySelector('details'), null, 'the disclosure is not a native details element');
+    const body = widget.querySelector('[data-thinking-body]');
+    assert.ok(body, 'live thinking still shows inside its box');
+    assert.equal(body.className.includes('max-h-60'), true, 'live thinking stays height-capped');
+    const summary = widget.querySelector('button');
+    assert.ok(summary);
+    // A click while the answer is still empty must not dismiss the live box,
+    // and a queued toggle is not a click.
     await act(async () => {
-      details.dispatchEvent(new Event('toggle', { bubbles: true }));
+      widget.dispatchEvent(new Event('toggle', { bubbles: true }));
+      summary.click();
     });
-    assert.ok(details.querySelector('pre'), 'live thinking still shows inside its box');
+    assert.equal(widget.querySelector('[data-thinking-body]'), body, 'live thinking stays mounted');
     await mounted.receive({ type: 'chunk', content: '结论在这里。' });
-    assert.equal((details as HTMLDetailsElement).open, false, 'answer text folds the reasoning');
-    assert.equal(details.querySelector('pre'), null, 'folded thinking is not in the page');
+    assert.equal(widget.querySelector('[data-thinking-body]'), null, 'answer text folds the reasoning');
+    assert.equal(document.body.textContent?.includes(reasoning), false);
     await mounted.receive(done({ full_response: '结论在这里。' }));
-    const settled = document.querySelector('details');
-    assert.equal(settled, details, 'the transcript stays mounted');
-    assert.equal((settled as HTMLDetailsElement).open, false, 'ending the turn must fold the reasoning');
-    assert.equal(settled.querySelector('pre'), null, 'finished thinking stays out of the thread');
-    assert.equal(document.body.textContent?.includes('先把原因想清楚'), false);
+    const settled = document.querySelector('[data-thinking-transcript]');
+    assert.equal(settled, widget, 'the transcript stays mounted');
+    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'finished thinking stays out of the thread');
+    assert.equal(document.body.textContent?.includes(reasoning), false);
+    // Chrome delivers the open toggle as a later task. Setting open on a
+    // native details element was enough to spill the transcript.
+    await act(async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      settled.dispatchEvent(new Event('toggle', { bubbles: true }));
+      if (settled.tagName === 'DETAILS') Reflect.set(settled, 'open', true);
+    });
+    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'a queued toggle cannot unfold the transcript');
+    assert.equal(document.body.textContent?.includes(reasoning), false);
+    await act(async () => { summary.click(); });
+    const opened = settled.querySelector('[data-thinking-body]');
+    assert.ok(opened, 'a click after the turn reveals the reasoning');
+    assert.equal(opened.className.includes('max-h-60'), false, 'an opened finished transcript is not stuck in the live cap');
+    assert.equal(document.body.textContent?.includes(reasoning), true);
+    await act(async () => { summary.click(); });
+    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'a second click folds it again');
+    assert.equal(document.body.textContent?.includes(reasoning), false);
   } finally { await mounted.unmount(); }
 });
 

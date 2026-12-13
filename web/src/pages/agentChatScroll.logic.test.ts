@@ -5,6 +5,7 @@ import {
   NEAR_BOTTOM_PX,
   distanceFromBottom,
   isNearBottom,
+  shouldPinTranscript,
 } from "./agentChatScroll.ts";
 
 // A 2000px transcript inside an 800px viewport scrolled all the way down.
@@ -37,4 +38,20 @@ test("a transcript shorter than the viewport is always at the bottom", () => {
 test("overscroll is clamped instead of reporting a negative distance", () => {
   // Elastic overscroll (iOS) can push scrollTop past the tail.
   assert.equal(distanceFromBottom({ ...atTail, scrollTop: 1300 }), 0);
+});
+
+test("collapsing the thinking panel does not count as leaving the tail", () => {
+  // The live box is capped at 15rem. Folding it can leave about 96px of gap
+  // before the next pin. That gap stays inside the follow threshold, so the
+  // next token still sticks to the bottom instead of stopping mid-thread.
+  const afterCollapse = { scrollHeight: 2000, scrollTop: 1104, clientHeight: 800 };
+  assert.equal(distanceFromBottom(afterCollapse), 96);
+  assert.equal(isNearBottom(afterCollapse), true);
+});
+
+test("an already flush transcript is not scrolled again", () => {
+  assert.equal(shouldPinTranscript(true, atTail), false);
+  assert.equal(shouldPinTranscript(true, { ...atTail, scrollTop: atTail.scrollTop - 2 }), true);
+  assert.equal(shouldPinTranscript(false, { ...atTail, scrollTop: 0 }), false);
+  assert.equal(shouldPinTranscript(true, null), false);
 });

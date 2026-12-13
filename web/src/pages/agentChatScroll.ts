@@ -27,3 +27,10 @@ export function distanceFromBottom(metrics: ScrollMetrics): number {
 export function isNearBottom(metrics: ScrollMetrics, threshold = NEAR_BOTTOM_PX): boolean {
   return distanceFromBottom(metrics) <= threshold;
 }
+
+/** Move the tail into view only while following and it is actually off-screen.
+ *  Calling scroll on every token nudges a pane that is already flush and reads as jitter. */
+export function shouldPinTranscript(following: boolean, metrics: ScrollMetrics | null): boolean {
+  if (!following || metrics == null) return false;
+  return distanceFromBottom(metrics) > 1;
+}
