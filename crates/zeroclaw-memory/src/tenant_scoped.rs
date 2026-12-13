@@ -197,6 +197,27 @@ impl Memory for TenantScopedMemory {
             .await
     }
 
+    async fn supersede(&self, superseded_ids: &[String], new_id: &str) -> Result<()> {
+        if matches!(self.attrs(), Some(None)) {
+            bail!("memory supersede refused: missing frozen user identity");
+        }
+        self.inner.supersede(superseded_ids, new_id).await
+    }
+
+    async fn supersede_for_agent(
+        &self,
+        superseded_ids: &[String],
+        replacement: &str,
+        agent_id: &str,
+    ) -> Result<()> {
+        if matches!(self.attrs(), Some(None)) {
+            bail!("memory supersede refused: missing frozen user identity");
+        }
+        self.inner
+            .supersede_for_agent(superseded_ids, replacement, agent_id)
+            .await
+    }
+
     async fn recall(
         &self,
         query: &str,

@@ -1220,6 +1220,7 @@ mod tests {
             autonomy_level: AutonomyLevel::Supervised,
             inject_memory: false,
             shell_profile: None,
+            identity_snapshot: None,
         };
         let prompt = SystemPromptBuilder::with_defaults().build(&ctx).unwrap();
         assert!(

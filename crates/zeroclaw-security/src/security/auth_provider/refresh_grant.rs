@@ -1143,17 +1143,23 @@ mod tests {
             assert!(grants.hold(&format!("at-{i}"), pending("alice", "rt"), MINUTE));
         }
         assert!(!grants.hold("at-overflow", pending("alice", "rt"), MINUTE));
-        // Expired entries make room again.
+        // Expired entries make room again. Stamp one shared deadline, then
+        // age it out in place. A 10ms lifetime plus a short sleep fails when
+        // the runner is busy: the deadline can pass before `hold` takes the
+        // lock, so the fill itself is rejected.
         let grants = PendingGrants::default();
+        let deadline = Instant::now() + MINUTE;
         for i in 0..MAX_PENDING_GRANTS {
-            assert!(grants.hold(
-                &format!("at-{i}"),
-                pending("alice", "rt"),
-                Duration::from_millis(10)
-            ));
+            assert!(grants.hold_until(&format!("at-{i}"), pending("alice", "rt"), deadline));
         }
-        std::thread::sleep(Duration::from_millis(30));
+        {
+            let expired = Instant::now();
+            for entry in grants.held.lock().values_mut() {
+                entry.expires_at = expired;
+            }
+        }
         assert!(grants.hold("at-next", pending("alice", "rt"), MINUTE));
+        assert_eq!(grants.len(), 1);
     }
 
     #[test]

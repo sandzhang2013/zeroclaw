@@ -292,7 +292,12 @@ fn protected_file(rel: &str) -> bool {
 
 fn protected_dir(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or("");
-    AGENT_WORKSPACE_PROTECTED_DIRS.contains(&top)
+    if !AGENT_WORKSPACE_PROTECTED_DIRS.contains(&top) {
+        return false;
+    }
+    // The directory itself and sessions/sessions.db stay protected.
+    // Chat files live at sessions/<id>/ and stay writable.
+    !rel.contains('/') || rel == "sessions/sessions.db"
 }
 
 /// One-level listing inside the agent's workspace. Top-level entries that
@@ -594,6 +599,11 @@ pub fn write_agent_workspace_file_for_user(
             rel_str,
             AGENT_WORKSPACE_UPLOAD_CAP,
         ));
+    }
+    // First upload into a user or agent workspace creates the root. Reads
+    // stay closed when that directory is absent.
+    if let Err(err) = std::fs::create_dir_all(&root) {
+        return Err(BrowseError::Io(err));
     }
     let root_dir = open_confined_root(&root, raw)?;
     if let Some(parent) = rel_path.parent()
