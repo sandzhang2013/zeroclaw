@@ -1,6 +1,6 @@
 import { displayMessageText } from '@/lib/chatMessageText';
 import BrowserVoiceControls from '@/components/BrowserVoiceControls';
-import { memo, useState, useEffect, useRef, useCallback, useMemo, useId } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowUp, Square, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, PanelRightClose, PanelRightOpen, Plus, Mic, Loader2, Pencil, FolderOpen, ImagePlus, BarChart2 } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -124,13 +124,6 @@ function fmtTokens(n: number): string {
   return n.toLocaleString();
 }
 
-function compactTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 10_000) return `${Math.round(n / 1_000)}k`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(n);
-}
-
 /** Context bar showing window usage, including derived-count provenance. */
 function ContextBar({ contextMaxTokens, contextModelWindow, contextInputTokens, contextInputTokensSource }: {
   contextMaxTokens: number | null;
@@ -173,48 +166,6 @@ function ContextBar({ contextMaxTokens, contextModelWindow, contextInputTokens, 
         ] {approx}{state.percent.toFixed(0)}%
       </span>
     </div>
-  );
-}
-
-/** Compact context meter for the composer toolbar, next to the model picker. */
-function ContextMeter({
-  contextMaxTokens,
-  contextModelWindow,
-  contextInputTokens,
-}: {
-  contextMaxTokens: number | null;
-  contextModelWindow: number | null;
-  contextInputTokens: number | null;
-  contextInputTokensSource: string | null;
-}) {
-  const state = resolveContextBarState(
-    contextMaxTokens,
-    contextModelWindow,
-    contextInputTokens,
-  );
-  if (!state) return null;
-
-  const used = state.used;
-  const max = state.denominator;
-  const pct = state.percent;
-  const full = `ctx: ${fmtTokens(used)} / ${fmtTokens(max)}  ${pct.toFixed(0)}%`;
-
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-pc-text-muted"
-      title={full}
-    >
-      <span className="h-1 w-10 overflow-hidden rounded-full bg-pc-border">
-        <span
-          className="block h-full rounded-full"
-          style={{
-            width: `${pct}%`,
-            background: pct >= 95 ? 'var(--color-status-error)' : pct >= 80 ? 'var(--color-status-warning)' : 'var(--pc-accent)',
-          }}
-        />
-      </span>
-      <span className="whitespace-nowrap">{compactTokens(used)}/{compactTokens(max)} {pct.toFixed(0)}%</span>
-    </span>
   );
 }
 
@@ -460,6 +411,24 @@ export function AgentChatInner({
   });
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  // Stick to the latest line only while the reader is already there.
+  // Smooth scrolling on every token restarts mid-animation and reads as jitter.
+  const followTranscriptRef = useRef(true);
+  const wasTypingRef = useRef(false);
+  if (typing && !wasTypingRef.current) followTranscriptRef.current = true;
+  wasTypingRef.current = typing;
+  // The live bubble and the committed reply share one React key, so the
+  // markdown tree stays mounted when the turn ends.
+  const streamKeyRef = useRef<string | null>(null);
+  const streamSerialRef = useRef(0);
+  const settledKeysRef = useRef<Map<string, string>>(new Map());
+  const liveStampRef = useRef<Date | null>(null);
+  if (typing) {
+    if (!liveStampRef.current) liveStampRef.current = new Date();
+  } else {
+    liveStampRef.current = null;
+  }
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const modelMenuId = useId();
@@ -565,8 +534,9 @@ export function AgentChatInner({
   // Note: WebSocket lifecycle, hydration, and tool_call/tool_result handling
   // moved to AgentContext. Tool activity is filtered at render
   // time below using `showToolActivity`, not at the message-handler layer.
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  useLayoutEffect(() => {
+    if (!followTranscriptRef.current) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
   }, [messages, typing, streamingContent, streamingThinking]);
 
   const refocusArmedRef = useRef(false);
@@ -1285,7 +1255,12 @@ export function AgentChatInner({
       )}
       {/* Messages area. */}
       <div
+        ref={transcriptRef}
         className={chatTranscriptClass(compact)}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          followTranscriptRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
       >
         {messages.length === 0 && !initialPrompt && (
           <div className="flex flex-col items-center justify-center h-full text-center animate-fade-in text-pc-text-muted">
@@ -1309,6 +1284,33 @@ export function AgentChatInner({
         {(() => {
           const bubbles = groupIllustratedBubbles(messages, showToolActivity);
           const streamIndex = liveAnswerGroupIndex(typing, followUpAnswer, bubbles);
+          const showLive = typing && streamIndex < 0;
+          if (showLive) {
+            if (!streamKeyRef.current) {
+              streamSerialRef.current += 1;
+              streamKeyRef.current = `live-${streamSerialRef.current}`;
+            }
+          } else if (!typing && streamKeyRef.current) {
+            const last = messages.at(-1);
+            if (
+              last
+              && last.role === 'agent'
+              && !last.toolCall
+              && !last.notice
+              && (last.content.trim() || last.thinking)
+            ) {
+              settledKeysRef.current.set(last.id, streamKeyRef.current);
+            }
+            streamKeyRef.current = null;
+          }
+          const liveKey = streamKeyRef.current;
+          const liveItem: ChatMessage | null = showLive ? {
+            id: liveKey ?? 'live-answer',
+            role: 'agent',
+            content: '',
+            timestamp: liveStampRef.current ?? new Date(),
+          } : null;
+          const groups = liveItem ? [...bubbles, [liveItem]] : bubbles;
           const prose = messages.filter((row) => (
             row.role === 'agent' && !row.toolCall && !row.notice && !row.ephemeral && row.content.trim()
           ));
@@ -1316,12 +1318,15 @@ export function AgentChatInner({
           const proseIndex = new Map(prose.map((row, index) => [row.id, index]));
           return (
             <>
-              {bubbles.map((items, idx) => {
-                const prev = bubbles[idx - 1];
+              {groups.map((items, idx) => {
+                const prev = groups[idx - 1];
                 const previousUserText = prev?.[0]?.role === 'user'
                   ? messageModelText(prev[0])
                   : '';
-                const streamingHere = idx === streamIndex;
+                const streamingHere = showLive ? idx === groups.length - 1 : idx === streamIndex;
+                const pinnedKey = items.length === 1 ? settledKeysRef.current.get(items[0].id) : undefined;
+                const rowKey = pinnedKey
+                  ?? (liveKey && items[0]?.id === liveKey ? liveKey : items.map((m) => m.id).join(':'));
                 const anchor = [...items].reverse().find((row) => proseIndex.has(row.id));
                 const anchorIndex = anchor ? proseIndex.get(anchor.id) : undefined;
                 const feedbackKey = streamingHere || anchorIndex == null
@@ -1332,7 +1337,7 @@ export function AgentChatInner({
                   : undefined;
                 return (
                 <MessageItem
-                  key={items.map((m) => m.id).join(':')}
+                  key={rowKey}
                   items={items}
                   idx={idx}
                   compact={compact}
@@ -1347,6 +1352,7 @@ export function AgentChatInner({
                   onLike={likeTurn}
                   onDislike={setDislikeKey}
                   showSteerHint={steerCaptionVisible(typing, items.some((row) => row.steersNextStep))}
+                  settle={Boolean(pinnedKey) || items[0]?.id === liveKey}
                   streaming={streamingHere
                     ? {
                         content: streamingContent,
@@ -1358,31 +1364,6 @@ export function AgentChatInner({
                 />
                 );
               })}
-              {typing && streamIndex < 0 && (
-                <div className="flex items-start gap-3 animate-fade-in">
-                  <AgentAvatar className="h-8 w-8" />
-                  {streamingContent || streamingThinking ? (
-                    <div className="min-w-0 flex-1 rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated text-pc-text">
-                      {streamingThinking && (
-                        <ThinkingTranscript
-                          text={streamingThinking}
-                          live
-                          open={thinkingPanelOpen(streamingContent)}
-                          startedAt={streamingThinkingStartedAt ?? undefined}
-                          seconds={streamingThinkingSeconds}
-                        />
-                      )}
-                      <ChatStreamBody text={streamingContent} className="text-sm whitespace-pre-wrap break-words leading-relaxed" />
-                    </div>
-                  ) : (
-                    <div className="rounded-[var(--radius-lg)] px-4 py-3 border border-pc-border bg-pc-elevated flex items-center gap-1.5">
-                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                    </div>
-                  )}
-                </div>
-              )}
             </>
           );
         })()}
@@ -1638,12 +1619,6 @@ export function AgentChatInner({
                       <span className="max-w-[12rem] truncate">{currentModel ?? t('agent.model_loading')}</span>
                     </span>
                   )}
-                  <ContextMeter
-                    contextMaxTokens={contextMaxTokens}
-                    contextModelWindow={contextModelWindow}
-                    contextInputTokens={contextInputTokens}
-                    contextInputTokensSource={contextInputTokensSource}
-                  />
                 </div>
                 <button
                   type="button"
@@ -1707,12 +1682,13 @@ interface MessageItemProps {
   onDislike?: (key: string) => void;
   streaming?: { content: string; thinking: string; startedAt?: number; seconds?: number } | null;
   showSteerHint?: boolean;
+  /** The live answer is already on screen. Don't slide a second copy in. */
+  settle?: boolean;
 }
 
-function ChatStreamBody({ text, className }: { text: string; className: string }) {
-  const shown = collapseChatBlankRuns(text);
-  if (!shown) return null;
-  return <p className={className}>{shown}</p>;
+function ChatStreamBody({ text, compact }: { text: string; compact: boolean }) {
+  if (!text.trim()) return null;
+  return <ChatMarkdown content={text} compact={compact} />;
 }
 
 function ChatMarkdown({ content, compact }: { content: string; compact: boolean }) {
@@ -1816,6 +1792,7 @@ const MessageItem = memo(function MessageItem({
   onDislike,
   streaming,
   showSteerHint,
+  settle = false,
 }: MessageItemProps) {
   const rows = items ?? [];
   const msg = rows[0];
@@ -1828,13 +1805,18 @@ const MessageItem = memo(function MessageItem({
   const isUser = msg.role === 'user';
   const userLong = isUser && (shownContent.includes('\n') || shownContent.length > 40);
   const stamp = rows.at(-1) ?? msg;
+  const enterClass = settle
+    ? ''
+    : isUser
+      ? 'animate-slide-in-right'
+      : 'animate-slide-in-left';
 
   return (
     <div
       className={`group relative z-0 hover:z-30 flex items-start ${compact ? 'gap-2' : 'gap-3'} ${
-        isUser ? 'justify-end animate-slide-in-right' : 'animate-slide-in-left'
-      }`}
-      style={{ animationDelay: `${Math.min(idx * 30, 200)}ms` }}
+        isUser ? 'justify-end' : ''
+      } ${enterClass}`}
+      style={settle ? undefined : { animationDelay: `${Math.min(idx * 30, 200)}ms` }}
     >
       {!isUser && !compact && (
         msg.notice ? (
@@ -1856,43 +1838,83 @@ const MessageItem = memo(function MessageItem({
           }`}
         >
           <div className="space-y-2">
-            {rows.map((row) => (
-              <div key={row.id}>
-                {row.thinking && (
-                  <ThinkingTranscript text={row.thinking} seconds={row.thinkingSeconds} />
-                )}
-                <MessageBody
-                  msg={row}
-                  compact={compact}
-                  showToolActivity={showToolActivity}
-                  hideImageCaption={groupHasProse}
-                />
-              </div>
-            ))}
-            {streaming && (streaming.thinking || streaming.content) && (
-              <div>
-                {streaming.thinking && (
-                  <ThinkingTranscript
-                    text={streaming.thinking}
-                    live
-                    open={thinkingPanelOpen(streaming.content)}
-                    startedAt={streaming.startedAt}
-                    seconds={streaming.seconds}
-                  />
-                )}
-                <ChatStreamBody
-                  text={streaming.content}
-                  className={`${compact ? 'text-xs' : 'text-sm'} whitespace-pre-wrap break-words leading-relaxed`}
-                />
-              </div>
-            )}
-            {streaming && !streaming.thinking && !streaming.content && (
-              <div className="flex items-center gap-1.5">
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-                <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
-              </div>
-            )}
+            {(() => {
+              // One prose bubble keeps the same markdown node from the first
+              // token through the committed reply. Swapping nodes repaints the text.
+              const unified = !isUser
+                && rows.length === 1
+                && !rows[0].toolCall
+                && !rows[0].notice
+                && (Boolean(rows[0].markdown) || Boolean(streaming));
+              if (!unified) {
+                return (
+                  <>
+                    {rows.map((row) => (
+                      <div key={row.id}>
+                        {row.thinking && (
+                          <ThinkingTranscript text={row.thinking} seconds={row.thinkingSeconds} />
+                        )}
+                        <MessageBody
+                          msg={row}
+                          compact={compact}
+                          showToolActivity={showToolActivity}
+                          hideImageCaption={groupHasProse}
+                        />
+                      </div>
+                    ))}
+                    {streaming && (streaming.thinking || streaming.content) && (
+                      <div>
+                        {streaming.thinking && (
+                          <ThinkingTranscript
+                            text={streaming.thinking}
+                            live
+                            open={thinkingPanelOpen(streaming.content)}
+                            startedAt={streaming.startedAt}
+                            seconds={streaming.seconds}
+                          />
+                        )}
+                        <ChatStreamBody text={streaming.content} compact={compact} />
+                      </div>
+                    )}
+                    {streaming && !streaming.thinking && !streaming.content && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                        <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                        <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                      </div>
+                    )}
+                  </>
+                );
+              }
+              const liveShell = Boolean(streaming);
+              const answerText = liveShell
+                ? messageDisplayText({ role: 'agent', content: streaming?.content ?? '' })
+                : messageDisplayText(rows[0]);
+              const thinkingText = liveShell ? (streaming?.thinking ?? '') : (rows[0].thinking ?? '');
+              return (
+                <div key="prose">
+                  {thinkingText.trim() ? (
+                    <ThinkingTranscript
+                      text={thinkingText}
+                      live={liveShell}
+                      open={liveShell ? thinkingPanelOpen(streaming?.content ?? '') : false}
+                      startedAt={liveShell ? streaming?.startedAt : undefined}
+                      seconds={liveShell ? streaming?.seconds : rows[0].thinkingSeconds}
+                    />
+                  ) : null}
+                  {answerText.trim() ? (
+                    <ChatMarkdown content={answerText} compact={compact} />
+                  ) : null}
+                  {liveShell && !thinkingText.trim() && !answerText.trim() ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                      <span className="bounce-dot w-1.5 h-1.5 rounded-full bg-pc-accent" />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
             {showSteerHint && (
               <p className="mt-1 text-[11px] leading-4 text-pc-text-muted">{t('agent.steer_pending')}</p>
             )}

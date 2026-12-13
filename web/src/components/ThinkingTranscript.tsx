@@ -53,59 +53,54 @@ export function ThinkingTranscript({
   // While the turn is live, ignore a frozen snapshot so the label keeps moving.
   const shownSeconds = useThinkingSeconds(live ? startedAt : undefined, live ? undefined : seconds);
   const shownText = collapseChatBlankRuns(text);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
   const ref = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
-  // Collapse once when the answer starts. After that the disclosure stays
-  // under the reader's control, so a finished turn can still be opened.
-  const releasedRef = useRef(false);
-  const applyingRef = useRef(false);
+  // While the turn is live, the caller decides. After it ends, the body stays
+  // out of the page until a real click. A queued `toggle` from the browser is
+  // not a click — honoring it left the transcript open, and removing the live
+  // height cap then spilled the whole reasoning into the thread.
+  const [openedByUser, setOpenedByUser] = useState(false);
+  const showBody = live ? open === true : openedByUser;
 
   useLayoutEffect(() => {
     if (live) followRef.current = true;
   }, [live]);
 
   useLayoutEffect(() => {
-    const el = detailsRef.current;
-    if (!el || releasedRef.current || open == null) return;
-    applyingRef.current = true;
-    el.open = open;
-    applyingRef.current = false;
-    if (!open) releasedRef.current = true;
-  }, [open]);
-
-  useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !live || !followRef.current) return;
+    if (!el || !showBody || !followRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [shownText, live, open]);
+  }, [shownText, showBody]);
 
   return (
     <details
-      ref={detailsRef}
       className="mb-2"
-      onToggle={() => {
-        if (!applyingRef.current) releasedRef.current = true;
+      open={showBody}
+      onToggle={(event) => {
+        if (live || !event.nativeEvent.isTrusted) return;
+        setOpenedByUser(event.currentTarget.open);
       }}
     >
       <summary className="text-xs cursor-pointer select-none text-pc-text-muted">
         <ThinkingSummary live={live} seconds={shownSeconds} />
       </summary>
-      <pre
-        ref={ref}
-        onScroll={() => {
-          const el = ref.current;
-          if (!el) return;
-          followRef.current = shouldFollowThinkingScroll({
-            scrollTop: el.scrollTop,
-            clientHeight: el.clientHeight,
-            scrollHeight: el.scrollHeight,
-          });
-        }}
-        className={`text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code ${thinkingTranscriptClass(live)}`}
-      >
-        {shownText}
-      </pre>
+      {showBody ? (
+        <pre
+          ref={ref}
+          onScroll={() => {
+            const el = ref.current;
+            if (!el) return;
+            followRef.current = shouldFollowThinkingScroll({
+              scrollTop: el.scrollTop,
+              clientHeight: el.clientHeight,
+              scrollHeight: el.scrollHeight,
+            });
+          }}
+          className={`text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code ${thinkingTranscriptClass(live)}`}
+        >
+          {shownText}
+        </pre>
+      ) : null}
     </details>
   );
 }

@@ -99,6 +99,9 @@ async function mountMeter() {
     async switchSession() {
       await act(async () => { assert.equal(current?.goToSession('next-meter-session'), true); });
     },
+    markdown(): Element | null {
+      return container.querySelector('.chat-markdown');
+    },
     meter(): string | null {
       // AgentChat's visible meter is the span containing the usage label.
       return [...container.querySelectorAll('span')]
@@ -248,6 +251,45 @@ test('real gateway terminal frames reach the actual web meter unchanged', async 
     assert.ok(denominator);
     const approximatePercent = `~${(100 * lastTrim.tokens_after / denominator).toFixed(0)}%`;
     assert.ok(mounted.meter()?.includes(approximatePercent), 'captured calibrated count remains approximate');
+  } finally { await mounted.unmount(); }
+});
+
+test('a finished answer keeps the markdown node that was already on screen', async () => {
+  const mounted = await mountMeter();
+  try {
+    const reply = 'Hello **there**';
+    await mounted.receive({ type: 'chunk', content: reply });
+    const node = mounted.markdown();
+    assert.ok(node, 'streaming answer is already markdown');
+    assert.equal(node.textContent, 'Hello there');
+    await mounted.receive(done({ full_response: reply }));
+    assert.equal(mounted.markdown(), node, 'ending the turn must not remount the answer');
+    assert.equal(node.textContent, 'Hello there');
+    assert.equal(node.isConnected, true);
+  } finally { await mounted.unmount(); }
+});
+
+test('a finished answer collapses the thinking transcript', async () => {
+  const mounted = await mountMeter();
+  try {
+    await mounted.receive({ type: 'thinking', content: '先把原因想清楚。' });
+    const details = document.querySelector('details');
+    assert.ok(details, 'thinking stays in a disclosure while the answer is still empty');
+    assert.equal((details as HTMLDetailsElement).open, true);
+    // The browser queues a toggle after the panel opens. That event is not a click.
+    await act(async () => {
+      details.dispatchEvent(new Event('toggle', { bubbles: true }));
+    });
+    assert.ok(details.querySelector('pre'), 'live thinking still shows inside its box');
+    await mounted.receive({ type: 'chunk', content: '结论在这里。' });
+    assert.equal((details as HTMLDetailsElement).open, false, 'answer text folds the reasoning');
+    assert.equal(details.querySelector('pre'), null, 'folded thinking is not in the page');
+    await mounted.receive(done({ full_response: '结论在这里。' }));
+    const settled = document.querySelector('details');
+    assert.equal(settled, details, 'the transcript stays mounted');
+    assert.equal((settled as HTMLDetailsElement).open, false, 'ending the turn must fold the reasoning');
+    assert.equal(settled.querySelector('pre'), null, 'finished thinking stays out of the thread');
+    assert.equal(document.body.textContent?.includes('先把原因想清楚'), false);
   } finally { await mounted.unmount(); }
 });
 
