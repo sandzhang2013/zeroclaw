@@ -4,28 +4,56 @@ export function thinkingPanelOpen(streamedAnswer: string): boolean {
   return streamedAnswer.trim().length === 0;
 }
 
-/** The live caller owns the body. After the turn, only our own button click
- *  reveals it. The browser's `<details>` toggle is not a source of truth. */
-export function thinkingBodyVisible(input: {
-  live: boolean;
-  panelOpen: boolean;
-  openedByUser: boolean;
-}): boolean {
-  return input.live ? input.panelOpen : input.openedByUser;
+/** Keep a bubble the same height when its thinking body folds.
+ *  Dropping that box shrinks the transcript and the browser clamps the
+ *  scroll position, so every earlier bubble jumps. The answer fills the
+ *  reserved space; a short finished answer then lets the gap close. */
+export function holdBubbleHeight(input: {
+  holding: boolean;
+  release: boolean;
+  naturalHeight: number;
+  reservedHeight: number;
+}): { minHeight: number; reservedHeight: number } {
+  if (input.holding) {
+    return { minHeight: 0, reservedHeight: Math.max(0, input.naturalHeight) };
+  }
+  const reserved = input.reservedHeight;
+  if (input.release || reserved <= 0 || input.naturalHeight >= reserved) {
+    return { minHeight: 0, reservedHeight: 0 };
+  }
+  return { minHeight: reserved, reservedHeight: reserved };
 }
 
-/** A disclosure event changes the finished transcript only when the reader
- *  clicked it. Live turns ignore the event, and so does a queued `toggle`
- *  that arrives after the turn with `trusted: false`. Honoring that event
- *  used to leave the body mounted, and dropping the live height cap then
- *  spilled the whole reasoning into the thread. */
+/** The reader keeps the reasoning on screen until they fold it.
+ *  Starting the answer must not hide it. */
+export function thinkingBodyVisible(input: {
+  openedByUser: boolean;
+}): boolean {
+  return input.openedByUser;
+}
+
+/** A box that played live stays height-capped after the turn, so the full
+ *  reasoning does not jump into the thread. A transcript that mounted already
+ *  finished is not capped. */
+export function thinkingBoxCapped(input: {
+  live: boolean;
+  playedLive: boolean;
+  released: boolean;
+}): boolean {
+  if (input.released) return false;
+  return input.live || input.playedLive;
+}
+
+/** A disclosure event changes the transcript only when the reader clicked it.
+ *  That includes a live turn: folding used to ignore the click, so the label
+ *  looked dead once the answer had started. A queued `toggle` is not a click. */
 export function noteThinkingDisclosure(input: {
   live: boolean;
   trusted: boolean;
   nextOpen: boolean;
   openedByUser: boolean;
 }): boolean {
-  if (input.live || !input.trusted) return input.openedByUser;
+  if (!input.trusted) return input.openedByUser;
   return input.nextOpen;
 }
 

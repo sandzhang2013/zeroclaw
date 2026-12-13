@@ -6,6 +6,7 @@ import {
   noteThinkingDisclosure,
   shouldFollowThinkingScroll,
   thinkingBodyVisible,
+  thinkingBoxCapped,
 } from '@/lib/thinkingScroll';
 import { thinkingTranscriptClass } from '@/lib/steerTurn.logic';
 
@@ -43,7 +44,6 @@ function ThinkingSummary({ live, seconds }: { live: boolean; seconds?: number })
 export function ThinkingTranscript({
   text,
   live = false,
-  open,
   startedAt,
   seconds,
 }: {
@@ -60,13 +60,18 @@ export function ThinkingTranscript({
   const shownText = collapseChatBlankRuns(text);
   const ref = useRef<HTMLPreElement>(null);
   const followRef = useRef(true);
-  // The button is the only control. A native `<details>` queues `toggle` after
-  // the turn ends and that event used to mount the whole reasoning.
-  const [openedByUser, setOpenedByUser] = useState(false);
-  const showBody = thinkingBodyVisible({
+  // This box played during a live turn, so it keeps its height cap after the
+  // answer arrives. A transcript restored from history never sets this.
+  const playedLive = useRef(live);
+  if (live) playedLive.current = true;
+  // The reasoning stays on screen. The button folds and opens it, including
+  // while the answer is still streaming.
+  const [openedByUser, setOpenedByUser] = useState(true);
+  const showBody = thinkingBodyVisible({ openedByUser });
+  const capped = thinkingBoxCapped({
     live,
-    panelOpen: open === true,
-    openedByUser,
+    playedLive: playedLive.current,
+    released: false,
   });
 
   useLayoutEffect(() => {
@@ -109,7 +114,7 @@ export function ThinkingTranscript({
               scrollHeight: el.scrollHeight,
             });
           }}
-          className={`text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code ${thinkingTranscriptClass(live)}`}
+          className={`text-xs mt-1 whitespace-pre-wrap break-words leading-relaxed p-2 rounded-[var(--radius-sm)] text-pc-text-muted bg-pc-code ${capped ? thinkingTranscriptClass(true) : ''}`}
         >
           {shownText}
         </pre>

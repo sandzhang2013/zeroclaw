@@ -9,9 +9,42 @@ import {
   noteThinkingDisclosure,
   shouldFollowThinkingScroll,
   startThinkingClock,
+  holdBubbleHeight,
   thinkingBodyVisible,
+  thinkingBoxCapped,
   thinkingPanelOpen,
 } from './thinkingScroll.ts';
+
+test('folding the thinking body keeps the bubble height until the answer fills it', () => {
+  const open = holdBubbleHeight({
+    holding: true,
+    release: false,
+    naturalHeight: 280,
+    reservedHeight: 0,
+  });
+  assert.deepEqual(open, { minHeight: 0, reservedHeight: 280 });
+  const folded = holdBubbleHeight({
+    holding: false,
+    release: false,
+    naturalHeight: 48,
+    reservedHeight: open.reservedHeight,
+  });
+  assert.deepEqual(folded, { minHeight: 280, reservedHeight: 280 });
+  const filled = holdBubbleHeight({
+    holding: false,
+    release: false,
+    naturalHeight: 280,
+    reservedHeight: folded.reservedHeight,
+  });
+  assert.deepEqual(filled, { minHeight: 0, reservedHeight: 0 });
+  const short = holdBubbleHeight({
+    holding: false,
+    release: true,
+    naturalHeight: 48,
+    reservedHeight: 280,
+  });
+  assert.deepEqual(short, { minHeight: 0, reservedHeight: 0 });
+});
 
 test('thinkingPanelOpen stays open until the answer has visible text', () => {
   assert.equal(thinkingPanelOpen(''), true);
@@ -19,47 +52,45 @@ test('thinkingPanelOpen stays open until the answer has visible text', () => {
   assert.equal(thinkingPanelOpen('好的'), false);
 });
 
-test('a toggle queued until after the turn cannot unfold the transcript', () => {
-  let openedByUser = false;
+test('a click toggles thinking while the answer is on screen', () => {
+  let openedByUser = true;
+  assert.equal(thinkingBodyVisible({ openedByUser }), true);
+  assert.equal(thinkingBoxCapped({ live: true, playedLive: true, released: false }), true);
+  // A queued toggle is not a click, before or after the answer starts.
   openedByUser = noteThinkingDisclosure({
     live: true,
     trusted: false,
-    nextOpen: true,
+    nextOpen: false,
     openedByUser,
   });
-  assert.equal(thinkingBodyVisible({ live: true, panelOpen: true, openedByUser }), true);
-  // The answer has started, so the caller closes the panel. The queued event
-  // still reports open, and it is still not a click.
+  assert.equal(thinkingBodyVisible({ openedByUser }), true);
   openedByUser = noteThinkingDisclosure({
     live: true,
-    trusted: false,
-    nextOpen: true,
-    openedByUser,
-  });
-  assert.equal(thinkingBodyVisible({ live: true, panelOpen: false, openedByUser }), false);
-  // The turn ends before the browser delivers that same toggle.
-  openedByUser = noteThinkingDisclosure({
-    live: false,
-    trusted: false,
-    nextOpen: true,
-    openedByUser,
-  });
-  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), false);
-  // A real click after the turn is the only way to read it.
-  openedByUser = noteThinkingDisclosure({
-    live: false,
-    trusted: true,
-    nextOpen: true,
-    openedByUser,
-  });
-  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), true);
-  openedByUser = noteThinkingDisclosure({
-    live: false,
     trusted: true,
     nextOpen: false,
     openedByUser,
   });
-  assert.equal(thinkingBodyVisible({ live: false, panelOpen: false, openedByUser }), false);
+  assert.equal(thinkingBodyVisible({ openedByUser }), false, 'a click folds the live reasoning');
+  openedByUser = noteThinkingDisclosure({
+    live: true,
+    trusted: false,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ openedByUser }), false, 'a queued toggle cannot reopen it');
+  openedByUser = noteThinkingDisclosure({
+    live: true,
+    trusted: true,
+    nextOpen: true,
+    openedByUser,
+  });
+  assert.equal(thinkingBodyVisible({ openedByUser }), true, 'a click opens it again while the turn is live');
+  assert.equal(
+    thinkingBoxCapped({ live: false, playedLive: true, released: false }),
+    true,
+    'ending the turn keeps the cap',
+  );
+  assert.equal(thinkingBoxCapped({ live: false, playedLive: false, released: false }), false);
 });
 
 test('shouldFollowThinkingScroll stays pinned near the bottom', () => {

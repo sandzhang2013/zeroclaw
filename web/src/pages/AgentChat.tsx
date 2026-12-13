@@ -2,7 +2,7 @@ import { displayMessageText } from '@/lib/chatMessageText';
 import BrowserVoiceControls from '@/components/BrowserVoiceControls';
 import { memo, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ArrowUp, Square, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, PanelRightClose, PanelRightOpen, Plus, Mic, Loader2, Pencil, FolderOpen, ImagePlus, BarChart2 } from 'lucide-react';
+import { ArrowUp, Square, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, PanelRightClose, PanelRightOpen, Plus, Mic, Loader2, Pencil, FolderOpen, ImagePlus } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
@@ -28,7 +28,7 @@ import ToolCallCard from '@/components/ToolCallCard';
 import { ArtifactCard } from '@/components/ArtifactCard';
 import { OutlineEditModal } from '@/components/OutlineEditModal';
 import { ThinkingTranscript } from '@/components/ThinkingTranscript';
-import { thinkingPanelOpen } from '@/lib/thinkingScroll';
+import { holdBubbleHeight, thinkingPanelOpen } from '@/lib/thinkingScroll';
 import { READER_LEAVE_PX, isNearBottom, shouldPinTranscript } from '@/pages/agentChatScroll';
 import { bubbleRests, emptyEntrance, noteRestedMessages, type EntranceMemory } from '@/pages/chatEntrance.logic';
 import { collapseChatBlankRuns } from '@/lib/chatDisplay';
@@ -126,7 +126,7 @@ function fmtTokens(n: number): string {
   return n.toLocaleString();
 }
 
-/** Context bar showing window usage, including derived-count provenance. */
+/** Compact context meter for the composer. Exact counts stay on the tooltip. */
 function ContextBar({ contextMaxTokens, contextModelWindow, contextInputTokens, contextInputTokensSource }: {
   contextMaxTokens: number | null;
   contextModelWindow: number | null;
@@ -140,34 +140,40 @@ function ContextBar({ contextMaxTokens, contextModelWindow, contextInputTokens, 
   );
   if (!state) return null;
 
-  const approx = contextInputTokensSource === 'estimate' || contextInputTokensSource === 'calibrated' ? '~' : ' ';
-  const counts = `${t('agent.context_usage')}:${approx}${fmtTokens(state.used).padStart(7)} / ${fmtTokens(state.denominator).padStart(7)}`;
+  const approximate = contextInputTokensSource === 'estimate' || contextInputTokensSource === 'calibrated';
+  const mark = approximate ? '~' : '';
+  const percent = `${mark}${state.percent.toFixed(0)}%`;
+  const label = `${t('agent.context_usage')} ${mark}${fmtTokens(state.used)} / ${fmtTokens(state.denominator)} ${percent}`;
 
   return (
-    <div className="px-4 py-1.5 border-b text-[11px] font-mono flex items-center gap-2" style={{ borderColor: 'var(--pc-border)', background: 'var(--pc-bg-surface)' }}>
-      <BarChart2 className="h-3 w-3 shrink-0" style={{ color: 'var(--pc-text-muted)' }} />
-      <span style={{ color: 'var(--pc-text-secondary)' }}>
-        {counts}  [
+    <span
+      data-context-meter=""
+      title={label}
+      aria-label={label}
+      className="inline-flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-pc-text-muted"
+    >
+      <span
+        aria-hidden="true"
+        data-context-bar-trim={state.trimMarkerIndex ?? undefined}
+        className="relative h-1 w-8 overflow-hidden rounded-full"
+        style={{ background: 'var(--pc-hover-strong)' }}
+      >
         <span
-          aria-hidden="true"
-          data-context-bar-trim={state.trimMarkerIndex ?? undefined}
-          className="inline-flex align-middle mx-[0.15em]"
-          style={{ height: '0.8em', gap: '1px' }}
-        >
-          {Array.from({ length: CONTEXT_BAR_WIDTH }, (_, index) => (
-            <span
-              key={index}
-              style={{
-                width: '0.5em',
-                background: index < state.filled ? 'var(--pc-text-secondary)' : 'var(--pc-hover-strong)',
-                borderLeft: index === state.trimMarkerIndex ? '1px solid var(--pc-text-primary)' : undefined,
-              }}
-            />
-          ))}
-        </span>
-        ] {approx}{state.percent.toFixed(0)}%
+          className="absolute inset-y-0 left-0 rounded-full"
+          style={{ width: `${state.percent}%`, background: 'var(--pc-text-secondary)' }}
+        />
+        {state.trimMarkerIndex != null && (
+          <span
+            className="absolute inset-y-0 w-px"
+            style={{
+              left: `${(state.trimMarkerIndex / CONTEXT_BAR_WIDTH) * 100}%`,
+              background: 'var(--pc-text-primary)',
+            }}
+          />
+        )}
       </span>
-    </div>
+      <span aria-hidden="true">{percent}</span>
+    </span>
   );
 }
 
@@ -418,6 +424,7 @@ export function AgentChatInner({
   // scrollIntoView, reads as jitter. The flag ignores the assignment's own event.
   const followTranscriptRef = useRef(true);
   const pinningTranscriptRef = useRef(false);
+  const pinGenerationRef = useRef(0);
   // The ids on screen when this session finished loading. They must not fade in again.
   const entranceRef = useRef<EntranceMemory>(emptyEntrance);
   entranceRef.current = noteRestedMessages(entranceRef.current, hydrated, sessionId, messages);
@@ -543,9 +550,19 @@ export function AgentChatInner({
   useLayoutEffect(() => {
     const pane = transcriptRef.current;
     if (!pane || !shouldPinTranscript(followTranscriptRef.current, pane)) return;
+    // The scroll event is delivered after this effect. Leave the flag set
+    // until that event, or the pin is read as the reader leaving and the
+    // next token yanks the thread back.
+    const generation = pinGenerationRef.current + 1;
+    pinGenerationRef.current = generation;
     pinningTranscriptRef.current = true;
     pane.scrollTop = pane.scrollHeight;
-    pinningTranscriptRef.current = false;
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (pinGenerationRef.current !== generation) return;
+        pinningTranscriptRef.current = false;
+      });
+    });
   }, [messages, typing, streamingContent, streamingThinking]);
 
   const refocusArmedRef = useRef(false);
@@ -1083,12 +1100,6 @@ export function AgentChatInner({
         void addFiles([...e.dataTransfer.files]);
       }}
     >
-      <ContextBar
-        contextMaxTokens={contextMaxTokens}
-        contextModelWindow={contextModelWindow}
-        contextInputTokens={contextInputTokens}
-        contextInputTokensSource={contextInputTokensSource}
-      />
       {dislikeKey && (
         <DislikeFeedbackDialog
           reason={feedbackEntries.find((entry) => entry.message_key === dislikeKey)?.reason}
@@ -1267,8 +1278,12 @@ export function AgentChatInner({
         ref={transcriptRef}
         className={chatTranscriptClass(compact)}
         onScroll={(event) => {
-          if (pinningTranscriptRef.current) return;
-          followTranscriptRef.current = isNearBottom(event.currentTarget, READER_LEAVE_PX);
+          const near = isNearBottom(event.currentTarget, READER_LEAVE_PX);
+          if (pinningTranscriptRef.current) {
+            pinningTranscriptRef.current = false;
+            if (near) return;
+          }
+          followTranscriptRef.current = near;
         }}
       >
         {messages.length === 0 && !initialPrompt && (
@@ -1568,6 +1583,12 @@ export function AgentChatInner({
                 />
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                <ContextBar
+                  contextMaxTokens={contextMaxTokens}
+                  contextModelWindow={contextModelWindow}
+                  contextInputTokens={contextInputTokens}
+                  contextInputTokensSource={contextInputTokensSource}
+                />
                 <span
                   className="inline-flex size-4 shrink-0 rounded-full border-2"
                   style={typing
@@ -1789,6 +1810,39 @@ function MessageBody({
   );
 }
 
+function sameMessageRows(left: ChatMessage[] | undefined, right: ChatMessage[] | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+/** Remember the bubble's height while reasoning is open, and keep it after
+ *  the body folds so the transcript scroll position does not clamp. */
+function useBubbleHeightHold(holding: boolean, release: boolean) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const reservedRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!holding && reservedRef.current <= 0) return;
+    const frame = frameRef.current;
+    const content = contentRef.current;
+    if (!frame || !content) return;
+    const next = holdBubbleHeight({
+      holding,
+      release,
+      naturalHeight: content.offsetHeight,
+      reservedHeight: reservedRef.current,
+    });
+    reservedRef.current = next.reservedHeight;
+    const height = next.minHeight > 0 ? `${next.minHeight}px` : '';
+    if (frame.style.minHeight !== height) frame.style.minHeight = height;
+  });
+  return { frameRef, contentRef };
+}
+
 const MessageItem = memo(function MessageItem({
   items,
   compact,
@@ -1808,6 +1862,10 @@ const MessageItem = memo(function MessageItem({
 }: MessageItemProps) {
   const rows = items ?? [];
   const msg = rows[0];
+  const heightHold = useBubbleHeightHold(
+    Boolean(streaming?.thinking?.trim()) && thinkingPanelOpen(streaming?.content ?? ''),
+    streaming == null,
+  );
   if (!msg) return null;
   const shownContent = rows.map(messageDisplayText).filter((text) => text.trim()).join('\n\n');
   const groupHasProse = rows.some((row) => !row.toolCall && (
@@ -1844,7 +1902,8 @@ const MessageItem = memo(function MessageItem({
               : 'bg-pc-elevated border-pc-border'
           }`}
         >
-          <div className="space-y-2">
+          <div ref={heightHold.frameRef}>
+          <div ref={heightHold.contentRef} className="space-y-2">
             {(() => {
               // One prose bubble keeps the same markdown node from the first
               // token through the committed reply. Swapping nodes repaints the text.
@@ -1948,6 +2007,7 @@ const MessageItem = memo(function MessageItem({
               );
             })()}
           </div>
+          </div>
         </div>
         {feedbackKey && onLike && onDislike && (
           <TurnFeedbackButtons
@@ -1995,4 +2055,20 @@ const MessageItem = memo(function MessageItem({
       )}
     </div>
   );
-});
+}, (prev, next) => (
+  sameMessageRows(prev.items, next.items)
+  && prev.compact === next.compact
+  && prev.showToolActivity === next.showToolActivity
+  && prev.isCopied === next.isCopied
+  && prev.previousUserText === next.previousUserText
+  && prev.onCopy === next.onCopy
+  && prev.onEditOutline === next.onEditOutline
+  && prev.onDelete === next.onDelete
+  && prev.feedbackKey === next.feedbackKey
+  && prev.feedbackVerdict === next.feedbackVerdict
+  && prev.onLike === next.onLike
+  && prev.onDislike === next.onDislike
+  && prev.streaming === next.streaming
+  && prev.showSteerHint === next.showSteerHint
+  && prev.settle === next.settle
+));

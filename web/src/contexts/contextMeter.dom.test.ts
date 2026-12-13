@@ -103,15 +103,18 @@ async function mountMeter() {
       return container.querySelector('.chat-markdown');
     },
     meter(): string | null {
-      // AgentChat's visible meter is the span containing the usage label.
-      return [...container.querySelectorAll('span')]
-        .map((span) => span.textContent ?? '')
-        .find((text) => text.includes(' / ') && text.includes('[') && text.includes('%')) ?? null;
+      return container.querySelector('[data-context-meter]')?.getAttribute('aria-label') ?? null;
+    },
+    meterVisible(): string | null {
+      return container.querySelector('[data-context-meter]')?.textContent ?? null;
     },
     trimMarker(): string | null {
       // The bar draws its trim threshold as a CSS divider, not a text glyph.
       return container.querySelector('[data-context-bar-trim]')
         ?.getAttribute('data-context-bar-trim') ?? null;
+    },
+    async send(text: string) {
+      await act(async () => { current?.sendMessage(text); });
     },
     async unmount() { await act(async () => { root.unmount(); }); container.remove(); },
   };
@@ -134,7 +137,7 @@ function trim(overrides: Partial<WsMessage> = {}): WsMessage {
 }
 function assertCount(text: string | null, count: number, denominator = 200_000) {
   assert.ok(text, 'the actual chat meter is present');
-  assert.ok(text.includes(`${count.toLocaleString().padStart(7)} / ${denominator.toLocaleString().padStart(7)}`), text);
+  assert.ok(text.includes(`${count.toLocaleString()} / ${denominator.toLocaleString()}`), text);
 }
 
 // One mounted page receives each sequence so stale state and final-frame
@@ -144,6 +147,9 @@ test('actual web meter retains a real terminal trim and canonical limits', async
   try {
     await mounted.receive(done());
     assertCount(mounted.meter(), 180_000);
+    assert.equal(mounted.meterVisible(), '90%');
+    assert.equal(mounted.meter()?.includes('['), false, 'the composer meter does not draw a cell bar');
+    assert.ok(document.querySelector('[data-composer] [data-context-meter]'), 'the meter sits in the composer');
     const before = mounted.meter();
     await mounted.receive(trim({ dropped_messages: 0 }));
     assert.equal(mounted.meter(), before, 'a zero-drop floor notice must not change the meter');
@@ -204,9 +210,9 @@ test('actual web meter labels derived counts and clears provenance with measured
       await mounted.receive(trim({ tokens_after_source: source }));
       const derived = mounted.meter();
       assert.ok(derived, 'derived meter is present');
-      assert.ok(derived.includes('~ 90,000 / 200,000'), derived);
+      assert.ok(derived.includes('~90,000 / 200,000'), derived);
       assert.ok(derived.includes('~45%'), derived);
-      assert.equal(derived.length, measured.length, 'source marker reuses the measured separator cells');
+      assert.equal(mounted.meterVisible(), '~45%', 'the composer shows only the approximate percent');
       await mounted.receive(trim({ dropped_messages: 0, tokens_after_source: 'provider' }));
       assert.equal(mounted.meter(), derived);
       await mounted.receive(trim({ tokens_after: undefined, tokens_after_source: 'provider' }));
@@ -276,7 +282,7 @@ test('a finished answer keeps the markdown node that was already on screen', asy
   } finally { await mounted.unmount(); }
 });
 
-test('a finished answer collapses the thinking transcript', async () => {
+test('the answer keeps the thinking text and a click folds it', async () => {
   const mounted = await mountMeter();
   try {
     const reasoning = '先把原因想清楚。';
@@ -289,39 +295,87 @@ test('a finished answer collapses the thinking transcript', async () => {
     assert.equal(body.className.includes('max-h-60'), true, 'live thinking stays height-capped');
     const summary = widget.querySelector('button');
     assert.ok(summary);
-    // A click while the answer is still empty must not dismiss the live box,
-    // and a queued toggle is not a click.
     await act(async () => {
       widget.dispatchEvent(new Event('toggle', { bubbles: true }));
       summary.click();
     });
-    assert.equal(widget.querySelector('[data-thinking-body]'), body, 'live thinking stays mounted');
+    assert.equal(widget.querySelector('[data-thinking-body]'), null, 'a click folds the live reasoning');
+    await act(async () => { summary.click(); });
+    assert.equal(widget.querySelector('[data-thinking-body]')?.textContent, reasoning, 'a click opens it again');
     await mounted.receive({ type: 'chunk', content: '结论在这里。' });
-    assert.equal(widget.querySelector('[data-thinking-body]'), null, 'answer text folds the reasoning');
-    assert.equal(document.body.textContent?.includes(reasoning), false);
+    const duringAnswer = widget.querySelector('[data-thinking-body]');
+    assert.ok(duringAnswer, 'the answer does not hide the reasoning');
+    assert.equal(duringAnswer.className.includes('max-h-60'), true, 'the reasoning stays inside its box');
+    assert.equal(duringAnswer.textContent, reasoning);
     await mounted.receive(done({ full_response: '结论在这里。' }));
     const settled = document.querySelector('[data-thinking-transcript]');
     assert.equal(settled, widget, 'the transcript stays mounted');
-    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'finished thinking stays out of the thread');
-    assert.equal(document.body.textContent?.includes(reasoning), false);
-    // Chrome delivers the open toggle as a later task. Setting open on a
-    // native details element was enough to spill the transcript.
+    const settledBody = settled.querySelector('[data-thinking-body]');
+    assert.ok(settledBody, 'finished thinking stays readable');
+    assert.equal(settledBody.className.includes('max-h-60'), true, 'finishing the turn does not drop the cap');
+    assert.equal(settledBody.textContent, reasoning);
     await act(async () => {
       await new Promise((resolve) => { setTimeout(resolve, 0); });
       settled.dispatchEvent(new Event('toggle', { bubbles: true }));
       if (settled.tagName === 'DETAILS') Reflect.set(settled, 'open', true);
     });
-    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'a queued toggle cannot unfold the transcript');
-    assert.equal(document.body.textContent?.includes(reasoning), false);
+    assert.equal(settled.querySelector('[data-thinking-body]'), settledBody, 'a queued toggle cannot fold the transcript');
+    await act(async () => { summary.click(); });
+    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'a click folds finished thinking');
     await act(async () => { summary.click(); });
     const opened = settled.querySelector('[data-thinking-body]');
-    assert.ok(opened, 'a click after the turn reveals the reasoning');
-    assert.equal(opened.className.includes('max-h-60'), false, 'an opened finished transcript is not stuck in the live cap');
-    assert.equal(document.body.textContent?.includes(reasoning), true);
-    await act(async () => { summary.click(); });
-    assert.equal(settled.querySelector('[data-thinking-body]'), null, 'a second click folds it again');
-    assert.equal(document.body.textContent?.includes(reasoning), false);
+    assert.ok(opened, 'a click opens it again');
+    assert.equal(opened.textContent, reasoning);
+    assert.equal(opened.className.includes('max-h-60'), true, 'reopening a live turn does not spill the box');
   } finally { await mounted.unmount(); }
+});
+
+test('a follow-up keeps the thinking bubble when the answer starts', async () => {
+  const mounted = await mountMeter();
+  try {
+    await mounted.receive(done({ full_response: '全省暂时没有可用数据。' }));
+    await mounted.send('流感');
+    await mounted.receive({ type: 'thinking', content: '先核对流感数据。' });
+    const bubble = document.querySelector('[data-thinking-transcript]')?.closest('.group');
+    assert.ok(bubble, 'thinking is already a bubble');
+    assert.equal(bubble.className.includes('animate-chat-arrive'), false, 'the live bubble does not fade in');
+    await mounted.receive({ type: 'tool_call', name: 'search', id: 'flu', args: {} });
+    await mounted.receive({ type: 'tool_result', name: 'search', id: 'flu', output: 'none' });
+    await mounted.receive({ type: 'chunk', content: '流感近期没有新的数字。' });
+    assert.equal(bubble.isConnected, true, 'the answer must not replace the thinking bubble');
+    assert.equal(document.querySelector('[data-thinking-transcript]')?.closest('.group'), bubble);
+    assert.equal(bubble.querySelector('[data-thinking-body]')?.textContent, '先核对流感数据。', 'the answer keeps the reasoning on screen');
+    assert.equal(bubble.className.includes('animate-chat-arrive'), false, 'starting the answer must not replay the entrance');
+    await mounted.receive(trim({ tokens_before: 40233, tokens_after: 31409, token_budget: 32000, dropped_turns: 2, kept_turns: 1, tokens_before_source: 'calibrated', tokens_after_source: 'calibrated' }));
+    assert.equal(bubble.isConnected, true, 'a trim notice must not replace the thinking bubble');
+    await mounted.receive(done({ full_response: '流感近期没有新的数字。' }));
+    assert.equal(bubble.isConnected, true, 'ending the turn must not replace the bubble');
+    assert.equal(bubble.className.includes('animate-chat-arrive'), false, 'ending the turn must not fade the bubble');
+  } finally { await mounted.unmount(); }
+});
+
+test('a restored thinking transcript shows its text', async () => {
+  const { ThinkingTranscript } = await import('../components/ThinkingTranscript.tsx');
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const reasoning = '先把原因想清楚。';
+  try {
+    await act(async () => {
+      root.render(createElement(ThinkingTranscript, { text: reasoning, seconds: 2 }));
+    });
+    const body = container.querySelector('[data-thinking-body]');
+    assert.ok(body, 'reloaded thinking is open');
+    assert.equal(body.textContent, reasoning);
+    assert.equal(body.className.includes('max-h-60'), false);
+    const summary = container.querySelector('button');
+    assert.ok(summary);
+    await act(async () => { summary.click(); });
+    assert.equal(container.querySelector('[data-thinking-body]'), null, 'a click folds restored thinking');
+  } finally {
+    await act(async () => { root.unmount(); });
+    container.remove();
+  }
 });
 
 test.after(async () => { await dom.happyDOM.close(); });

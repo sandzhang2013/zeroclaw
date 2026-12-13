@@ -10,6 +10,23 @@
 
 import { formatHistoryTrimmedNotice } from '../lib/historyTrimNotice.ts';
 
+const KNOWN_REASONS: Record<string, string> = {
+  'context token budget exceeded': 'agent.history_trimmed_reason_budget',
+  'context window overflow recovery': 'agent.history_trimmed_reason_recovery',
+  'history message limit exceeded': 'agent.history_trimmed_reason_message_limit',
+};
+
+function localizedReason(reason: string, t: (key: string) => string): string {
+  const key = KNOWN_REASONS[reason];
+  if (!key) return reason;
+  const translated = t(key);
+  return translated === key ? reason : translated;
+}
+
+function formatTokenCount(value: number): string {
+  return Math.trunc(value).toLocaleString('en-US');
+}
+
 export interface HistoryTrimmedNoticeMessage {
   dropped_turns?: number;
   reason?: string;
@@ -27,7 +44,7 @@ export function buildHistoryTrimmedNotice(
   msg: HistoryTrimmedNoticeMessage,
   t: (key: string) => string,
 ): string {
-  const reason = msg.reason || t('agent.history_trimmed_unknown_reason');
+  const reason = localizedReason(msg.reason || '', t) || t('agent.history_trimmed_unknown_reason');
   const dropped = String(msg.dropped_turns ?? msg.dropped_messages ?? 0);
   const kept = String(msg.kept_turns ?? 0);
   const hasTokens = msg.tokens_before != null && msg.tokens_after != null;
@@ -41,16 +58,16 @@ export function buildHistoryTrimmedNotice(
   if (atFloor) {
     return t('agent.history_trimmed_floor')
       .replace('{reason}', reason)
-      .replace('{after}', String(msg.tokens_after))
-      .replace('{budget}', String(msg.token_budget));
+      .replace('{after}', formatTokenCount(msg.tokens_after ?? 0))
+      .replace('{budget}', formatTokenCount(msg.token_budget ?? 0));
   }
   if (!hasTokens) {
-    return formatHistoryTrimmedNotice({ type: 'history_trimmed', ...msg }, t);
+    return formatHistoryTrimmedNotice({ type: 'history_trimmed', ...msg, reason }, t);
   }
   let content = t(msg.dropped_turns !== undefined ? 'agent.history_trimmed_tokens_turns' : 'agent.history_trimmed_tokens')
     .replace('{reason}', reason)
-    .replace('{before}', String(msg.tokens_before))
-    .replace('{after}', String(msg.tokens_after))
+    .replace('{before}', formatTokenCount(msg.tokens_before ?? 0))
+    .replace('{after}', formatTokenCount(msg.tokens_after ?? 0))
     .replace('{dropped}', dropped)
     .replace('{kept}', kept)
     .replace('{dropped_unit}', t(msg.dropped_turns === 1 ? 'agent.history_trimmed_turn_singular' : 'agent.history_trimmed_turn_plural'))
@@ -58,7 +75,7 @@ export function buildHistoryTrimmedNotice(
   if (msg.token_budget != null) {
     content += t('agent.history_trimmed_tokens_budget_clause').replace(
       '{budget}',
-      String(msg.token_budget),
+      formatTokenCount(msg.token_budget),
     );
   }
   const sourceLabel = (source?: string) =>
@@ -71,7 +88,7 @@ export function buildHistoryTrimmedNotice(
           : undefined;
   const beforeLabel = sourceLabel(msg.tokens_before_source);
   const afterLabel = sourceLabel(msg.tokens_after_source);
-  if (beforeLabel && afterLabel) {
+  if (beforeLabel && afterLabel && beforeLabel !== afterLabel) {
     content +=
       ' ' +
       t('agent.history_trimmed_tokens_sources')
