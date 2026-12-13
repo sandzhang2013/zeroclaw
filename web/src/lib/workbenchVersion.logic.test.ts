@@ -28,6 +28,10 @@ test("workbench version follows the kernel patch band", () => {
   assert.equal(bumpWorkbenchVersion("0.8.705", "0.8.8"), "0.8.800");
   assert.equal(bumpWorkbenchVersion("0.8.800", "0.8.8"), "0.8.801");
   assert.equal(bumpWorkbenchVersion("0.8.799", "0.8.7"), "0.8.800");
+  assert.equal(bumpWorkbenchVersion("0.9.008", "0.9.0"), "0.9.009");
+  assert.equal(bumpWorkbenchVersion("0.9.8", "0.9.0"), "0.9.009");
+  assert.equal(bumpWorkbenchVersion("0.9.099", "0.9.0"), "0.9.100");
+  assert.equal(bumpWorkbenchVersion("0.9.008", "0.9.1"), "0.9.100");
   assert.equal(bumpWorkbenchVersion("nope", "0.8.7"), null);
   assert.equal(bumpWorkbenchVersion("0.8.705", "0.8"), null);
 });

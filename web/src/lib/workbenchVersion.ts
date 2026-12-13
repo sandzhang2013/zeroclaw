@@ -25,5 +25,5 @@ export function bumpWorkbenchVersion(raw: string, kernel: string): string | null
   const sameLine = current[1] === kernelMatch[1] && current[2] === kernelMatch[2];
   const inBand = patch >= floor && patch < floor + 100;
   const nextPatch = sameLine && inBand ? patch + 1 : floor;
-  return `${kernelMatch[1]}.${kernelMatch[2]}.${nextPatch}`;
+  return `${kernelMatch[1]}.${kernelMatch[2]}.${String(nextPatch).padStart(3, "0")}`;
 }

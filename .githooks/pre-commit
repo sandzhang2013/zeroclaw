@@ -3,10 +3,11 @@ set -euo pipefail
 
 # One step per commit, recorded in web/WORKBENCH_VERSION. The badge follows
 # Cargo.toml [workspace.package] version A.B.C: the band is A.B.(C*100) and
-# each commit adds one inside that band. A new kernel patch starts at C*100
-# (0.8.8 starts at 0.8.800). Packaging reads the file, so a shallow clone still
-# shows the same badge. Merge and amend commits keep the version the staged
-# tree already has. ZEROCLAW_SKIP_VERSION_BUMP=1 skips the bump.
+# each commit adds one inside that band. The patch is always three digits, so
+# kernel 0.9.0 is 0.9.000–0.9.099 and kernel 0.9.1 starts at 0.9.100. Packaging
+# reads the file, so a shallow clone still shows the same badge. Merge and
+# amend commits keep the version the staged tree already has.
+# ZEROCLAW_SKIP_VERSION_BUMP=1 skips the bump.
 bump_workbench_version() {
   if [[ "${ZEROCLAW_SKIP_VERSION_BUMP:-}" == "1" ]]; then
     return 0
@@ -60,7 +61,7 @@ workspace_package_version() {
 }
 
 bump_workbench_patch() {
-  local version="$1" kernel="$2" major minor patch kmaj kmin kpatch floor
+  local version="$1" kernel="$2" major minor patch kmaj kmin kpatch floor patch_num kpatch_num next
   IFS=. read -r major minor patch <<<"${version}"
   IFS=. read -r kmaj kmin kpatch <<<"${kernel}"
   if [[ ! "${major}" =~ ^[0-9]+$ || ! "${minor}" =~ ^[0-9]+$ || ! "${patch}" =~ ^[0-9]+$ ]]; then
@@ -71,12 +72,16 @@ bump_workbench_patch() {
     echo "workbench version: Cargo.toml [workspace.package] version must be MAJOR.MINOR.PATCH, got '${kernel}'" >&2
     return 1
   fi
-  floor="$((kpatch * 100))"
-  if [[ "${major}" == "${kmaj}" && "${minor}" == "${kmin}" && "${patch}" -ge "${floor}" && "${patch}" -lt "$((floor + 100))" ]]; then
-    printf '%s.%s.%s\n' "${kmaj}" "${kmin}" "$((patch + 1))"
+  # 10# reads 008 as eight. A bare $((008)) is an octal error.
+  patch_num=$((10#${patch}))
+  kpatch_num=$((10#${kpatch}))
+  floor=$((kpatch_num * 100))
+  if [[ "${major}" == "${kmaj}" && "${minor}" == "${kmin}" && "${patch_num}" -ge "${floor}" && "${patch_num}" -lt "$((floor + 100))" ]]; then
+    next=$((patch_num + 1))
   else
-    printf '%s.%s.%s\n' "${kmaj}" "${kmin}" "${floor}"
+    next="${floor}"
   fi
+  printf '%s.%s.%03d\n' "${kmaj}" "${kmin}" "${next}"
 }
 
 repo_root="$(git rev-parse --show-toplevel)"
