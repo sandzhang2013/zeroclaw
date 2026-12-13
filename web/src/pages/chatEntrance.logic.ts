@@ -4,12 +4,16 @@
 export interface EntranceMemory {
   readySession: string | null;
   rested: ReadonlySet<string>;
+  /** The previous call saw a hydrated transcript. */
+  live: boolean;
 }
 
-export const emptyEntrance: EntranceMemory = { readySession: null, rested: new Set() };
+export const emptyEntrance: EntranceMemory = { readySession: null, rested: new Set(), live: false };
 
-/** Snapshot the ids present at the moment this session becomes hydrated.
- *  A later message is absent from that snapshot, so only that message enters. */
+/** Snapshot the ids present whenever a transcript becomes hydrated.
+ *  A later message is absent from that snapshot, so only that message enters.
+ *  Dropping hydration keeps the snapshot: a reload clears the flag before the
+ *  fetch returns, and the bubbles still on screen must not fade out. */
 export function noteRestedMessages(
   memory: EntranceMemory,
   hydrated: boolean,
@@ -17,13 +21,14 @@ export function noteRestedMessages(
   messages: readonly { id: string }[],
 ): EntranceMemory {
   if (!hydrated) {
-    if (memory.readySession === null && memory.rested.size === 0) return memory;
-    return emptyEntrance;
+    if (!memory.live) return memory;
+    return { readySession: memory.readySession, rested: memory.rested, live: false };
   }
-  if (memory.readySession === sessionId) return memory;
+  if (memory.live && memory.readySession === sessionId) return memory;
   return {
     readySession: sessionId,
     rested: new Set(messages.map((row) => row.id)),
+    live: true,
   };
 }
 

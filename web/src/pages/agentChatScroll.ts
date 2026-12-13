@@ -12,6 +12,10 @@
 /** Distance from the tail that still counts as "reading the live output". */
 export const NEAR_BOTTOM_PX = 150;
 
+/** A reader who moves up past this has left the tail. The page ignores its own
+ *  pin, so this stays tight: a few lines up must not be pulled back. */
+export const READER_LEAVE_PX = 48;
+
 export interface ScrollMetrics {
   scrollHeight: number;
   scrollTop: number;

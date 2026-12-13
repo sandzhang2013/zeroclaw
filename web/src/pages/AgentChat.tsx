@@ -29,7 +29,7 @@ import { ArtifactCard } from '@/components/ArtifactCard';
 import { OutlineEditModal } from '@/components/OutlineEditModal';
 import { ThinkingTranscript } from '@/components/ThinkingTranscript';
 import { thinkingPanelOpen } from '@/lib/thinkingScroll';
-import { isNearBottom, shouldPinTranscript } from '@/pages/agentChatScroll';
+import { READER_LEAVE_PX, isNearBottom, shouldPinTranscript } from '@/pages/agentChatScroll';
 import { bubbleRests, emptyEntrance, noteRestedMessages, type EntranceMemory } from '@/pages/chatEntrance.logic';
 import { collapseChatBlankRuns } from '@/lib/chatDisplay';
 import ApprovalBanner from '@/components/ApprovalBanner';
@@ -1268,7 +1268,7 @@ export function AgentChatInner({
         className={chatTranscriptClass(compact)}
         onScroll={(event) => {
           if (pinningTranscriptRef.current) return;
-          followTranscriptRef.current = isNearBottom(event.currentTarget);
+          followTranscriptRef.current = isNearBottom(event.currentTarget, READER_LEAVE_PX);
         }}
       >
         {messages.length === 0 && !initialPrompt && (

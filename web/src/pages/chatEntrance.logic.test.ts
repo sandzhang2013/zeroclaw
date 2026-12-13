@@ -19,15 +19,17 @@ test('a hydrated transcript does not replay an entrance', () => {
   assert.equal(bubbleRests(again.rested, ['u2'], false), false);
 });
 
-test('leaving hydration lets the next load rest its own transcript', () => {
+test('a hydration gap keeps the bubbles on screen still', () => {
   const loaded = noteRestedMessages(emptyEntrance, true, 'session-a', [{ id: 'old' }]);
-  const cleared = noteRestedMessages(loaded, false, 'session-a', [{ id: 'old' }]);
-  assert.equal(cleared.readySession, null);
-  assert.equal(cleared.rested.size, 0);
-  assert.equal(noteRestedMessages(cleared, false, 'session-b', []), cleared);
-  const next = noteRestedMessages(cleared, true, 'session-b', [{ id: 'fresh' }]);
-  assert.equal(bubbleRests(next.rested, ['fresh'], false), true);
-  assert.equal(bubbleRests(next.rested, ['old'], false), false);
+  const paused = noteRestedMessages(loaded, false, 'session-a', [{ id: 'old' }]);
+  assert.equal(bubbleRests(paused.rested, ['old'], false), true);
+  assert.equal(noteRestedMessages(paused, false, 'session-a', [{ id: 'old' }]), paused);
+  const reloaded = noteRestedMessages(paused, true, 'session-a', [{ id: 'fresh' }]);
+  assert.equal(bubbleRests(reloaded.rested, ['fresh'], false), true);
+  assert.equal(bubbleRests(reloaded.rested, ['old'], false), false);
+  const other = noteRestedMessages(paused, true, 'session-b', [{ id: 'b1' }]);
+  assert.equal(bubbleRests(other.rested, ['b1'], false), true);
+  assert.equal(bubbleRests(other.rested, ['old'], false), false);
 });
 
 test('an empty hydrated session still animates the first message sent afterwards', () => {

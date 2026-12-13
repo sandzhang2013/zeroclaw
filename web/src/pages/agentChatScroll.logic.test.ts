@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   NEAR_BOTTOM_PX,
+  READER_LEAVE_PX,
   distanceFromBottom,
   isNearBottom,
   shouldPinTranscript,
@@ -40,13 +41,12 @@ test("overscroll is clamped instead of reporting a negative distance", () => {
   assert.equal(distanceFromBottom({ ...atTail, scrollTop: 1300 }), 0);
 });
 
-test("collapsing the thinking panel does not count as leaving the tail", () => {
-  // The live box is capped at 15rem. Folding it can leave about 96px of gap
-  // before the next pin. That gap stays inside the follow threshold, so the
-  // next token still sticks to the bottom instead of stopping mid-thread.
-  const afterCollapse = { scrollHeight: 2000, scrollTop: 1104, clientHeight: 800 };
-  assert.equal(distanceFromBottom(afterCollapse), 96);
-  assert.equal(isNearBottom(afterCollapse), true);
+test("a few lines up releases the live tail", () => {
+  const aFewLines = { scrollHeight: 2000, scrollTop: 1104, clientHeight: 800 };
+  assert.equal(distanceFromBottom(aFewLines), 96);
+  assert.equal(isNearBottom(aFewLines, READER_LEAVE_PX), false);
+  const atLeave = { ...atTail, scrollTop: atTail.scrollTop - READER_LEAVE_PX };
+  assert.equal(isNearBottom(atLeave, READER_LEAVE_PX), true);
 });
 
 test("an already flush transcript is not scrolled again", () => {
