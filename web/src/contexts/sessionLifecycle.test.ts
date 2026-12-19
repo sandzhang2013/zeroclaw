@@ -3135,8 +3135,15 @@ test('a conversation refused at the limit keeps its message, and Retry sends it'
 
     const retry = line[0]!.findAllByType('button').find((b) => nodeText(b) === 'Retry');
     assert.ok(retry);
+    // A status fetch can rebuild the socket before Retry. Settle that, then
+    // require one more connect on the socket the button actually uses.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const live = runtime.sockets.at(-1)!;
+    const before = live.connectCalls;
     await act(async () => { retry.props.onClick(); });
-    assert.equal(socket.connectCalls, 2);
+    assert.equal(live.connectCalls, before + 1);
     await act(async () => { socket.emitOpen(); });
     assert.equal(textarea(mounted.renderer).props.disabled, true);
     await act(async () => { mounted.context().sendMessage('overtake retry'); });

@@ -1829,7 +1829,8 @@ function useBubbleHeightHold(holding: boolean, release: boolean) {
     if (!holding && reservedRef.current <= 0) return;
     const frame = frameRef.current;
     const content = contentRef.current;
-    if (!frame || !content) return;
+    // The test renderer mounts host nodes without a CSS style object.
+    if (!frame?.style || !content) return;
     const next = holdBubbleHeight({
       holding,
       release,

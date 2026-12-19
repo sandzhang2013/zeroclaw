@@ -595,10 +595,7 @@ pub fn write_agent_workspace_file_for_user(
         )));
     }
     if bytes.len() as u64 > AGENT_WORKSPACE_UPLOAD_CAP {
-        return Err(BrowseError::TooLarge(
-            rel_str,
-            AGENT_WORKSPACE_UPLOAD_CAP,
-        ));
+        return Err(BrowseError::TooLarge(rel_str, AGENT_WORKSPACE_UPLOAD_CAP));
     }
     // First upload into a user or agent workspace creates the root. Reads
     // stay closed when that directory is absent.
@@ -1161,7 +1158,11 @@ mod tests {
         let names: Vec<_> = scoped.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["login.html"]);
         let shared_list = list_agent_workspace(&cfg, "alpha", &rel).unwrap();
-        let shared_names: Vec<_> = shared_list.entries.iter().map(|e| e.name.as_str()).collect();
+        let shared_names: Vec<_> = shared_list
+            .entries
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
         assert_eq!(shared_names, vec!["shared.html"]);
     }
 }
