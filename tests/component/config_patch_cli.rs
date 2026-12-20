@@ -1208,6 +1208,21 @@ fn standalone_acp_ownership_refuses_before_store_open_and_retains_stdio_authorit
         Err(ConfigOwnershipError::AlreadyOwned { .. })
     ));
     drop(server);
-    let _released = ConfigOwnershipGuard::acquire(&resolved_data_dir)
-        .expect("dropping the final server owner must release ownership");
+    // A sibling test thread can spawn a process that inherits this lock until
+    // exec, so a just-released guard may look owned for a moment. The kernel
+    // ownership tests retry that window; this assertion does the same.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match ConfigOwnershipGuard::acquire(&resolved_data_dir) {
+            Ok(_released) => break,
+            Err(ConfigOwnershipError::AlreadyOwned { .. })
+                if std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => {
+                panic!("dropping the final server owner must release ownership: {error:?}")
+            }
+        }
+    }
 }

@@ -2679,10 +2679,12 @@ mod tests {
     async fn shell_marks_partial_output_truncated_on_timeout() {
         let mut command = tokio::process::Command::new("sh");
         command.arg("-c").arg(
-            "awk 'BEGIN { for (i = 0; i < 1048600; i++) printf \"x\" }'; \
-             awk 'BEGIN { for (i = 0; i < 1048600; i++) printf \"y\" }' 1>&2; sleep 10",
+            "perl -e 'print \"x\" x 1048600'; perl -e 'print \"y\" x 1048600' 1>&2; sleep 30",
         );
-        let result = run_shell_command(command, 2, 0).await;
+        // Perl emits both megabytes quickly, then sleep keeps the command
+        // alive. Five seconds still times out under a 16-thread lib run,
+        // after the truncation markers are in place.
+        let result = run_shell_command(command, 5, 0).await;
 
         assert!(!result.success);
         assert!(result.output.ends_with("\n... [output truncated at 1MB]"));

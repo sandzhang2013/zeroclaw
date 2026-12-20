@@ -337,7 +337,12 @@ export function AgentChatInner({
   // A signed-in account without the operator dashboard cannot switch the
   // model, upload, or open the workspace. The workbench has no OIDC session,
   // so this stays open there; the platform role gate is separate.
-  const operator = useNavAccess().operatorPages;
+  // The workbench passes the account role and has no dashboard session, so
+  // `useNavAccess()` would treat that account as a paired operator. A role
+  // wins; the dashboard chat still follows the session.
+  const operator = userRole !== undefined
+    ? canOpenDashboard(userRole)
+    : useNavAccess().operatorPages;
   const commands = useMemo(() => commandsFor(operator), [operator]);
   // The command popover shows while the box holds only a command token (a
   // single leading '/' with no space yet) that matches at least one command.
@@ -1083,10 +1088,12 @@ export function AgentChatInner({
       translate="no"
       className="notranslate relative flex h-full min-h-0 flex-col bg-pc-surface"
       onDragEnter={(e) => {
+        if (!operator) return;
         e.preventDefault();
         if (e.dataTransfer.types.includes('Files')) setDragOver(true);
       }}
       onDragOver={(e) => {
+        if (!operator) return;
         e.preventDefault();
         if (e.dataTransfer.types.includes('Files')) setDragOver(true);
       }}
@@ -1097,6 +1104,7 @@ export function AgentChatInner({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
+        if (!operator) return;
         void addFiles([...e.dataTransfer.files]);
       }}
     >
@@ -1437,6 +1445,8 @@ export function AgentChatInner({
           </div>
         )}
         <div className="max-w-4xl mx-auto">
+          {operator && (
+          <>
           <input
             ref={fileInputRef}
             type="file"
@@ -1458,6 +1468,8 @@ export function AgentChatInner({
               e.target.value = '';
             }}
           />
+          </>
+          )}
           <div data-composer="" className="relative flex w-full min-w-0 flex-col rounded-2xl border border-pc-border bg-pc-elevated px-3 pt-3 pb-2">
             {installedSkill ? (
               <div className="mb-2">
@@ -1509,6 +1521,7 @@ export function AgentChatInner({
               onChange={handleTextareaChange}
               onKeyDown={handleKeyDown}
               onPaste={(e) => {
+                if (!operator) return;
                 const files = [...e.clipboardData.files];
                 if (files.length === 0) return;
                 e.preventDefault();

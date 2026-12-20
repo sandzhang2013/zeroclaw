@@ -18,6 +18,7 @@ import { loadQuickPrompts, resolveQuickPromptSend } from '@/lib/quickPrompts';
 import { useQuickPrompts } from '@/lib/useQuickPrompts';
 import { HomeSkillChip } from '@/components/HomeSkillChip';
 import { InstalledSkillButton, type InstalledSkillPick } from '@/components/InstalledSkillButton';
+import { canOpenDashboard } from '@/lib/platformUser';
 import {
   DEFAULT_WORKBENCH_AUTONOMY,
   loadWorkbenchAutonomy,
@@ -63,6 +64,7 @@ export function WorkbenchHome({
   userRole?: string;
   userId?: string;
 }) {
+  const operator = canOpenDashboard(userRole);
   const [input, setInput] = useState('');
   const [catalog, setCatalog] = useState<WorkbenchHomeCatalog>(() => fallbackHomeCatalog());
   const [tab, setTab] = useState<string>(() => fallbackHomeCatalog().tabs[0]?.id ?? 'monitor');
@@ -340,10 +342,12 @@ export function WorkbenchHome({
           data-composer=""
           className="relative z-20 mb-3 rounded-2xl border border-pc-border-strong bg-pc-elevated shadow-[var(--pc-shadow-sm)]"
           onDragEnter={(e) => {
+            if (!operator) return;
             e.preventDefault();
             if (e.dataTransfer.types.includes('Files')) setDragOver(true);
           }}
           onDragOver={(e) => {
+            if (!operator) return;
             e.preventDefault();
             if (e.dataTransfer.types.includes('Files')) setDragOver(true);
           }}
@@ -354,6 +358,7 @@ export function WorkbenchHome({
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
+            if (!operator) return;
             addFiles([...e.dataTransfer.files]);
           }}
         >
@@ -362,6 +367,7 @@ export function WorkbenchHome({
               <p className="text-sm font-medium text-pc-accent">{t('workbench.attach_drop')}</p>
             </div>
           )}
+          {operator && (
           <input
             ref={fileInputRef}
             type="file"
@@ -372,6 +378,7 @@ export function WorkbenchHome({
               e.target.value = '';
             }}
           />
+          )}
           <div className="flex min-h-[132px] flex-col px-4 pt-4 pb-2.5">
             {attachments.length > 0 && (
               <ul className="mb-2 flex flex-wrap gap-1.5">
@@ -431,6 +438,7 @@ export function WorkbenchHome({
                   }
                 }}
                 onPaste={(e) => {
+                  if (!operator) return;
                   const files = [...e.clipboardData.files];
                   if (files.length === 0) return;
                   e.preventDefault();
@@ -445,6 +453,7 @@ export function WorkbenchHome({
             <QuickPromptSendHint text={input} prompts={quickPrompts} />
             <div className="flex items-center justify-between gap-2 pt-1">
               <div className="flex min-w-0 items-center gap-1">
+                {operator && (
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -454,6 +463,7 @@ export function WorkbenchHome({
                 >
                   <Plus className="size-4" />
                 </button>
+                )}
                 <InstalledSkillButton
                   agent={agentAlias}
                   onPick={(skill) => {

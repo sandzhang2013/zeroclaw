@@ -4224,6 +4224,14 @@ mod tests {
     #[test]
     fn switching_saved_connection_reloads_visible_tls_and_edits_only_that_url() {
         let _guard = crate::test_support::env_test_lock();
+        // Ctrl-S is resolved from the process-wide binding table. Another
+        // test can rebind it while this one is in the editor, and the save
+        // then never runs. The status line still says "Saved" from the
+        // earlier toggle.
+        let _keymap = crate::keymap::overrides::TEST_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::keymap::overrides::reset();
         let dir = tempfile::tempdir().unwrap();
         let make_login = |skip_verify, route: &str| config::OidcLogin {
             auth_provider: "oidc.corp".into(),
@@ -4272,7 +4280,11 @@ mod tests {
         pane.activate_connection();
         pane.conn_edit.as_mut().unwrap().buf = "wss://second.example/new-route".into();
         pane.handle_conn_edit_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
-        assert!(pane.conn_edit.is_none());
+        assert!(
+            pane.conn_edit.is_none(),
+            "save should close the editor: {:?}",
+            pane.status
+        );
         let saved = config::load_persisted(dir.path()).unwrap();
         assert!(!saved.connection.logins[b].tls.skip_verify);
         assert_eq!(

@@ -55,6 +55,7 @@ const location = {
   port: "",
   pathname: "/canvas",
   search: "",
+  href: "https://zc.example/canvas",
 };
 const fakeWindow = Object.assign(new EventTarget(), {
   location,

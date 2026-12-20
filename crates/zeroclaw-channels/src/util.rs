@@ -125,6 +125,33 @@ pub fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
     s.floor_char_boundary(max_bytes)
 }
 
+/// Rewrite the macOS system-directory symlinks so a path spelled `/var/...`
+/// matches the canonical `/private/var/...` workspace. Other symlinks are left
+/// alone, so an alias planted outside the workspace still fails the prefix check.
+#[cfg(all(
+    target_os = "macos",
+    any(
+        test,
+        feature = "channel-discord",
+        feature = "channel-lark",
+        feature = "channel-matrix",
+        feature = "channel-qq",
+        feature = "channel-signal",
+        feature = "channel-slack",
+        feature = "channel-telegram",
+        feature = "whatsapp-web"
+    )
+))]
+fn macos_system_dir_alias(path: &std::path::Path) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    for prefix in ["/var", "/tmp", "/etc"] {
+        if text == prefix || text.starts_with(&format!("{prefix}/")) {
+            return std::path::PathBuf::from(format!("/private{text}"));
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Check a marker path before resolving it on disk. Returns the candidate and
 /// its lexically normalized path relative to the workspace. Callers resolving
 /// the candidate must also check canonical containment for symlinks.
@@ -178,7 +205,17 @@ pub(crate) fn check_workspace_attachment_path(
         .filter(|root| root.is_absolute())
         .find_map(|root| {
             if let Ok(relative) = normalized.strip_prefix(root) {
-                return Some(relative);
+                return Some(relative.to_path_buf());
+            }
+            // `/var`, `/tmp`, and `/etc` are symlinks to `/private/...` on macOS.
+            // Canonicalizing the workspace rewrites that prefix; the attachment
+            // path often still uses the short spelling.
+            #[cfg(target_os = "macos")]
+            {
+                let aliased = macos_system_dir_alias(&normalized);
+                if let Ok(relative) = aliased.strip_prefix(root) {
+                    return Some(relative.to_path_buf());
+                }
             }
             #[cfg(windows)]
             {
@@ -196,12 +233,12 @@ pub(crate) fn check_workspace_attachment_path(
                 if drive(target.next())? == drive(root.next())?
                     && root.all(|component| target.next() == Some(component))
                 {
-                    return Some(target.as_path());
+                    return Some(target.as_path().to_path_buf());
                 }
             }
             None
         })?;
-    Some((candidate, relative.to_path_buf()))
+    Some((candidate, relative))
 }
 
 #[cfg(any(test, feature = "channel-qq", feature = "channel-telegram"))]

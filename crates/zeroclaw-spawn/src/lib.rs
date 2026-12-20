@@ -247,7 +247,10 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    // `set_default` is thread-local. A multi-thread runtime can poll the
+    // task on a worker that never saw this subscriber, so the completion
+    // record disappears. Stay on this thread for the whole assertion.
+    #[tokio::test(flavor = "current_thread")]
     async fn spawn_records_its_lifecycle_at_info_unless_given_a_level() {
         let capture = LifecycleCapture::default();
         let _guard = tracing::subscriber::set_default(Registry::default().with(capture.clone()));

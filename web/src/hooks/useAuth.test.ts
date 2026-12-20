@@ -147,6 +147,10 @@ globalThis.fetch = async (input, init) => {
 // The jiti CLI compiles JSX with the classic runtime, which needs React in scope.
 Object.assign(globalThis, { React });
 
+// The workbench defaults to Chinese. This file asserts the English sign-out copy.
+const { setLocale } = await import("../lib/i18n.ts");
+setLocale("en");
+
 const auth = await import("../lib/auth.ts");
 const { AuthProvider, useAuth } = await import("./useAuth.ts");
 const { SignInScreen } = await import("../components/auth/SignInScreen.tsx");

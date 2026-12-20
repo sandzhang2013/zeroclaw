@@ -35574,10 +35574,8 @@ mod tests {
 
     #[tokio::test]
     async fn session_new_restore_time_trim_keeps_created_at_of_retained_chat_rows() {
-        // The restore-time trim replaces the stored transcript. With the
-        // SQLite chat backend the retained rows must keep the time they were
-        // first persisted, and only the new breadcrumb gets the time of the
-        // write.
+        // Chat restore trims only the in-memory window. The durable rows stay,
+        // and each one keeps the time it was first persisted.
         let tmp = tempfile::TempDir::new().unwrap();
         let mut config = make_acp_test_config(&tmp);
         config.agents.get_mut("test-agent").unwrap().runtime_profile = "default".into();
@@ -35626,19 +35624,12 @@ mod tests {
             .expect("session/new must succeed");
 
         let stored = chat_backend.load_with_timestamps(&session_key);
-        assert!(
-            stored.len() < over_cap.len(),
-            "the restore-time trim must persist a capped transcript: {stored:?}"
+        assert_eq!(
+            stored.len(),
+            over_cap.len(),
+            "chat restore trims the model window only; the durable transcript stays complete: {stored:?}"
         );
-        let retained: Vec<_> = stored
-            .iter()
-            .filter(|row| seeded.contains_key(&row.message.content))
-            .collect();
-        assert!(
-            !retained.is_empty(),
-            "some seeded rows must survive the trim"
-        );
-        for row in retained {
+        for row in &stored {
             assert_eq!(
                 row.created_at.expect("retained time"),
                 seeded[&row.message.content],
@@ -35646,16 +35637,6 @@ mod tests {
                 row.message.content
             );
         }
-        let newest_seeded = seeded.values().max().unwrap();
-        let breadcrumb = &stored[0];
-        assert!(
-            !seeded.contains_key(&breadcrumb.message.content),
-            "the first row is the new breadcrumb: {breadcrumb:?}"
-        );
-        assert!(
-            breadcrumb.created_at.expect("breadcrumb time") > *newest_seeded,
-            "the new breadcrumb takes the time of the write"
-        );
     }
 
     #[tokio::test]

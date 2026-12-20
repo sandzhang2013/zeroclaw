@@ -49,6 +49,9 @@ Object.assign(globalThis, { window: fakeWindow, location, WebSocket: FakeWebSock
   true;
 
 const auth = await import("../lib/auth.ts");
+const { setLocale } = await import("../lib/i18n.ts");
+// The workbench defaults to Chinese. These assertions use the English status labels.
+setLocale("en");
 const { default: Runs } = await import("./Runs.tsx");
 const { MemoryRouter } = await import("react-router-dom");
 

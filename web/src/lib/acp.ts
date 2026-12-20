@@ -87,10 +87,9 @@ interface PendingRequest {
 const ACP_PROTOCOL = 'zeroclaw.acp.v1';
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
-function acpWebSocketUrl(query: string): string {
-  const path = `${basePath}/acp${query ? `?${query}` : ''}`;
+function acpWebSocketUrl(): string {
   return sameOriginWebSocketUrl(
-    path,
+    `${basePath}/acp`,
     isTauri() && apiOrigin ? apiOrigin : window.location.href,
   );
 }
@@ -122,11 +121,7 @@ export class AcpWebSocketClient {
     }
 
     const token = getToken();
-    const params = new URLSearchParams();
-    if (token) params.set('token', token);
-
-    const query = params.toString();
-    const url = acpWebSocketUrl(query);
+    const url = acpWebSocketUrl();
     const protocols = token ? [ACP_PROTOCOL, `bearer.${token}`] : [ACP_PROTOCOL];
 
     this.ws = new WebSocket(url, protocols);

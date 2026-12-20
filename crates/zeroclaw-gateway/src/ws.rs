@@ -5836,10 +5836,9 @@ data: {\"type\":\"message_stop\"}\n\n",
     }
 
     async fn websocket_turn_end_trim_keeps_created_at_of_retained_sqlite_rows_inner() {
-        // With a history cap the agent trims older turns while a turn runs,
-        // so the transcript written at the end of the turn both drops its
-        // start and gains the new turn. A user prompt that is still stored
-        // keeps the time it was first seen with.
+        // The in-memory window may drop older turns. The durable transcript
+        // keeps them, and a prompt reloaded on a later turn keeps the time
+        // it was first persisted.
         let mut fixture = ParkedTurnFixture::spawn_with_history_cap(Some(2)).await;
         let session_id = "turn-end-trim-times";
         let session_key = format!("{GW_SESSION_PREFIX}{session_id}");
@@ -5847,13 +5846,11 @@ data: {\"type\":\"message_stop\"}\n\n",
 
         let mut first_seen = std::collections::HashMap::new();
         let mut compared = 0;
-        let mut last_len = 0;
         for turn in 1..=5 {
             let prompt = format!("prompt number {turn}");
             let rows = fixture
                 .complete_turn(&mut client, &session_key, &prompt)
                 .await;
-            last_len = rows.len();
             for row in rows.iter().filter(|row| {
                 row.message.role == "user" && row.message.content.contains("prompt number")
             }) {
@@ -5876,12 +5873,8 @@ data: {\"type\":\"message_stop\"}\n\n",
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(
-            last_len < 10,
-            "the history cap trimmed the stored transcript"
-        );
-        assert!(
             compared > 0,
-            "some prompt must survive a trim and be compared with its first time"
+            "a prompt reloaded on a later turn must be compared with its first time"
         );
         drop(client);
         fixture.shutdown();

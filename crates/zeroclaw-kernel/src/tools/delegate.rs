@@ -7875,7 +7875,9 @@ mod tests {
         tool: &DelegateTool,
         task_id: &str,
     ) -> BackgroundDelegateResult {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // A full lib run at 16 threads can keep this task pending past 5s
+        // even though it does finish. The bound is scheduling headroom.
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut last_status = None;
 
         loop {

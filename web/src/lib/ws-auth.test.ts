@@ -16,7 +16,7 @@ test('chat and ACP keep paired credentials out of URLs while retaining protocol 
     close() { this.readyState = 3; }
   }
   Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), {
-    location: { protocol: 'https:', host: 'gateway.example.test' },
+    location: { protocol: 'https:', host: 'gateway.example.test', href: 'https://gateway.example.test/' },
     __ZEROCLAW_BASE__: '/proxy',
   }) });
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {

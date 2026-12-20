@@ -70,10 +70,12 @@ globalThis.fetch = async (input) => {
 };
 
 const { setOidcSession } = await import("../lib/auth.ts");
-const { t } = await import("../lib/i18n.ts");
+const { setLocale, t } = await import("../lib/i18n.ts");
+// The workbench defaults to Chinese. These assertions use the English catalogue.
+setLocale("en");
 const { default: AgentsList } = await import("./AgentsList.tsx");
 const { default: AgentChat } = await import("./AgentChat.tsx");
-const { default: ChatWorkspace } = await import("./ChatWorkspace.tsx");
+const { default: ChatWorkspace } = await import("./DashboardChatWorkspace.tsx");
 const { STORAGE_KEY } = await import("./chatWorkspace.state.ts");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 
