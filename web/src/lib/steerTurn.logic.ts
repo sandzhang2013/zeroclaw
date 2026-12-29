@@ -51,7 +51,9 @@ export function steerComposer(input: SteerComposerInput): SteerComposer {
     placeholderKey,
     autonomyDisabled: !input.connected || input.typing,
     modelDisabled: input.modelLoading || input.typing || input.modelUnavailable,
-    stopVisible: input.typing,
+    // One corner button. Stop only while a turn is running and there is
+    // nothing to append. A draft or a ready attachment switches it back to send.
+    stopVisible: input.typing && draftEmpty,
     sendDisabled: textareaDisabled || input.uploading || draftEmpty,
   };
 }

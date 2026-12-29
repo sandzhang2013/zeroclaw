@@ -58,7 +58,11 @@ test('while a turn is answering the composer stays open and the locks stay on', 
 
   const withDraft = steerComposer({ ...idleComposer, typing: true, draft: '上海' });
   assert.equal(withDraft.sendDisabled, false);
-  assert.equal(withDraft.stopVisible, true);
+  assert.equal(withDraft.stopVisible, false);
+
+  const withPayload = steerComposer({ ...idleComposer, typing: true, draft: '', hasSendPayload: true });
+  assert.equal(withPayload.sendDisabled, false);
+  assert.equal(withPayload.stopVisible, false);
 
   const idle = steerComposer(idleComposer);
   assert.equal(idle.placeholderKey, 'agent.type_message');

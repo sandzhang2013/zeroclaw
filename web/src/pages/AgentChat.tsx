@@ -1677,26 +1677,27 @@ export function AgentChatInner({
                 >
                   <Mic className="h-4 w-4" />
                 </button>
-                {composer.stopVisible && (
+                {composer.stopVisible ? (
                   <button
                     type="button"
                     onClick={handleAbort}
-                    className="flex-shrink-0 inline-flex size-8 items-center justify-center rounded-full bg-status-error text-white hover:opacity-90 disabled:opacity-40"
+                    className="flex-shrink-0 inline-flex size-8 items-center justify-center rounded-full bg-status-error text-white hover:opacity-90"
                     aria-label={t('agent.stop')}
                     title={t('agent.stop')}
                   >
                     <Square className="h-3.5 w-3.5" fill="currentColor" />
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSend}
+                    disabled={composer.sendDisabled}
+                    className="flex-shrink-0 inline-flex size-8 items-center justify-center rounded-full bg-pc-text text-pc-base hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                    aria-label={t('agent.send')}
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleSend}
-                  disabled={composer.sendDisabled}
-                  className="flex-shrink-0 inline-flex size-8 items-center justify-center rounded-full bg-pc-text text-pc-base hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
-                  aria-label={t('agent.send')}
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
               </div>
             </div>
           </div>
