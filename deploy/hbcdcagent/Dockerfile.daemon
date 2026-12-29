@@ -12,6 +12,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-scipy \
         python3-statsmodels \
         python3-matplotlib \
+        python3-openpyxl \
+        python3-xlrd \
+        python3-msoffcrypto-tool \
+        python3-docx \
+        python3-lxml \
+        python3-pil \
+        python3-xlsxwriter \
+        python3-typing-extensions \
+        python3-pip \
         r-base \
         r-cran-mass \
         r-cran-boot \
@@ -21,7 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         r-cran-mgcv \
         r-cran-cluster \
         locales \
-    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --no-cache-dir --no-deps --break-system-packages 'python-pptx==1.0.2' \
+    && apt-get purge -y python3-pip \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/* /root/.cache \
     && ln -sf /usr/bin/python3 /usr/local/bin/python3 \
     && ln -sf /usr/bin/Rscript /usr/local/bin/Rscript
 
