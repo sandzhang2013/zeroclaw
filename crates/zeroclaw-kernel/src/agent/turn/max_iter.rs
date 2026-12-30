@@ -25,7 +25,7 @@ pub(crate) enum CompletionLimit {
 }
 
 impl CompletionLimit {
-    fn explanation(self) -> String {
+    pub(super) fn explanation(self) -> String {
         match self {
             Self::LocalIterations(limit) => {
                 format!("Agent exceeded maximum tool iterations ({limit})")
@@ -109,6 +109,10 @@ pub(crate) async fn finish_after_max_iterations(
     // The summary request leaves out older turns' tool rows, as every ordinary
     // request does; it is prepared from that view, before and after each trim.
     tool_context: super::ToolContextRetention<'_>,
+    // A loop note no request has carried yet. It goes out with the summary
+    // prompt and, like every loop note, is not saved. The flag says whether the
+    // request carried it, since a hook may leave nothing it can join.
+    loop_note: Option<(&str, &mut bool)>,
 ) -> Result<String> {
     let exhaustion = limit.explanation();
     ::zeroclaw_log::record!(
@@ -220,7 +224,7 @@ pub(crate) async fn finish_after_max_iterations(
             .await?
             .messages;
             let prepared_message_count = messages.len();
-            messages.push(summary_prompt_mirror.clone());
+            messages.push(summary_prompt.clone());
             let pre_hook_messages = messages.clone();
             let mut selected_model = model.to_string();
             if let Some(hooks) = hooks.filter(|hooks| !hooks.is_empty())
@@ -242,8 +246,17 @@ pub(crate) async fn finish_after_max_iterations(
                     .iter()
                     .zip(&pre_hook_messages)
                     .all(|(a, b)| a.role == b.role && a.content == b.content);
-            let hook_suffix = if suffix_only {
-                messages[pre_hook_messages.len()..].to_vec()
+            // Added after the hook ran, as for an ordinary request, and before
+            // the suffix is taken, so a trim rebuilds the request with the note.
+            if let Some((note, carried)) = loop_note {
+                *carried = super::history_window::append_loop_note(
+                    &mut messages,
+                    suffix_only.then_some(pre_hook_messages.len()),
+                    Some(note),
+                );
+            }
+            let transient_suffix = if suffix_only {
+                messages[prepared_message_count..].to_vec()
             } else {
                 Vec::new()
             };
@@ -258,13 +271,13 @@ pub(crate) async fn finish_after_max_iterations(
                         "turn-context-hook-mutation-unsafe-error",
                     ));
                 }
-                let transient_suffix = messages.split_off(prepared_message_count);
+                messages.truncate(prepared_message_count);
                 messages = super::suppress_quarantined_provider_images(
                     &messages,
                     &quarantined_image_ids,
                     false,
                 );
-                messages.extend(transient_suffix);
+                messages.extend(transient_suffix.iter().cloned());
             }
             let tokens_before =
                 token_counter.count(crate::agent::history::estimate_history_tokens(&messages));
@@ -303,8 +316,7 @@ pub(crate) async fn finish_after_max_iterations(
                         &quarantined_image_ids,
                         false,
                     );
-                    messages.push(summary_prompt_mirror.clone());
-                    messages.extend(hook_suffix.iter().cloned());
+                    messages.extend(transient_suffix.iter().cloned());
                     continue;
                 }
                 trim.dropped_messages = dropped_messages;
@@ -383,7 +395,9 @@ pub(crate) async fn finish_after_max_iterations(
             dispatched_estimate = crate::agent::history::estimate_history_tokens(&messages) as u64;
             let summary_request = zeroclaw_providers::ChatRequest {
                 messages: &messages,
-                tools: None, // No tools — force a text response
+                // No tools — force a text response.
+                tools: None,
+                thinking_level: zeroclaw_api::current_native_thinking_level(),
                 thinking: zeroclaw_api::NATIVE_THINKING_OVERRIDE
                     .try_with(Clone::clone)
                     .ok()
@@ -638,6 +652,7 @@ mod graceful_summary_metering_tests {
                     output_tokens: Some(20),
                     cached_input_tokens: None,
                     cache_creation_input_tokens: None,
+                    ..Default::default()
                 }),
                 reasoning_content: None,
             })
@@ -802,12 +817,87 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
     }
 
     async fn run_summary(provider: &dyn ModelProvider) -> anyhow::Result<String> {
         run_summary_with_events(provider, String::new(), None, None).await
+    }
+
+    struct NativeSummaryProvider;
+    impl Attributable for NativeSummaryProvider {
+        fn role(&self) -> Role {
+            Role::Provider(ProviderKind::Model(ModelProviderKind::Custom))
+        }
+        fn alias(&self) -> &str {
+            "native-summary-provider"
+        }
+    }
+    #[async_trait]
+    impl ModelProvider for NativeSummaryProvider {
+        async fn chat_with_system(
+            &self,
+            _system: Option<&str>,
+            _message: &str,
+            _model: &str,
+            _temperature: Option<f64>,
+        ) -> anyhow::Result<String> {
+            anyhow::bail!("summary must use ChatRequest")
+        }
+        async fn chat(
+            &self,
+            request: ChatRequest<'_>,
+            _model: &str,
+            _temperature: Option<f64>,
+        ) -> anyhow::Result<ChatResponse> {
+            assert_eq!(
+                request.thinking_level,
+                zeroclaw_api::current_native_thinking_level()
+            );
+            assert!(request.thinking_level.is_some());
+            assert_eq!(
+                request.thinking,
+                zeroclaw_api::NATIVE_THINKING_OVERRIDE
+                    .try_with(|value| *value)
+                    .unwrap()
+            );
+            Ok(ChatResponse {
+                text: Some("wrap-up summary".into()),
+                tool_calls: Vec::new(),
+                usage: None,
+                reasoning_content: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn graceful_summary_preserves_every_native_thinking_level_and_budget() {
+        use zeroclaw_api::model_provider::ThinkingLevel;
+        for level in [
+            ThinkingLevel::Off,
+            ThinkingLevel::Minimal,
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+            ThinkingLevel::Max,
+        ] {
+            let params = crate::agent::thinking::apply_thinking_level_with_config(
+                level,
+                &zeroclaw_config::scattered_types::ThinkingConfig {
+                    native_thinking: true,
+                    ..Default::default()
+                },
+            );
+            let summary = crate::agent::thinking::scope_native_thinking(
+                &params,
+                run_summary(&NativeSummaryProvider),
+            )
+            .await
+            .unwrap();
+            assert!(summary.contains("wrap-up summary"));
+        }
     }
 
     // The graceful summary now routes through the metered provider seam: under a
@@ -985,6 +1075,7 @@ mod graceful_summary_metering_tests {
                     output_tokens: Some(20),
                     cached_input_tokens: None,
                     cache_creation_input_tokens: None,
+                    ..Default::default()
                 }),
                 reasoning_content: Some("internal reasoning".to_string()),
             })
@@ -1174,6 +1265,7 @@ mod graceful_summary_metering_tests {
                 &crate::observability::NoopObserver,
                 None,
                 crate::agent::turn::ToolContextRetention::keep_all(),
+                None,
             )
             .await;
             assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1325,6 +1417,7 @@ mod graceful_summary_metering_tests {
                 &crate::observability::NoopObserver,
                 None,
                 crate::agent::turn::ToolContextRetention::keep_all(),
+                None,
             )
             .await
             .expect("graceful summary succeeds");
@@ -1401,6 +1494,7 @@ mod graceful_summary_metering_tests {
                 &crate::observability::NoopObserver,
                 None,
                 crate::agent::turn::ToolContextRetention::keep_all(),
+                None,
             )
             .await
             .expect_err("summary prompt must be included in the floor decision");
@@ -1495,6 +1589,7 @@ mod graceful_summary_metering_tests {
                 keep_prior_turns: 1,
                 known_tools: &known,
             },
+            None,
         );
         TOOL_LOOP_COST_TRACKING_CONTEXT
             .scope(Some(ToolLoopCostTrackingContext::usage_only()), summary)
@@ -1608,6 +1703,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -1693,6 +1789,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -1793,6 +1890,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -1876,6 +1974,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -1969,6 +2068,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -2025,6 +2125,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -2113,6 +2214,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");
@@ -2204,6 +2306,7 @@ mod graceful_summary_metering_tests {
             &crate::observability::NoopObserver,
             None,
             crate::agent::turn::ToolContextRetention::keep_all(),
+            None,
         )
         .await
         .expect("graceful summary should succeed");

@@ -41,6 +41,15 @@ pub fn compact_category_to_budget(
         ..EvictionReport::default()
     };
 
+    // Local timestamps can span UTC offsets. Keep the original text to break
+    // millisecond ties and avoid sorting unparseable dates first as NULL.
+    let priority = match cfg.evict_order {
+        MemoryEvictOrder::Value => "importance ASC, ",
+        MemoryEvictOrder::Oldest => "",
+    };
+    let order =
+        format!("{priority}COALESCE(julianday(created_at), created_at) ASC, created_at ASC");
+
     if max_rows > 0 {
         let current = tx.query_row(
             "SELECT COUNT(*) FROM memories WHERE category = ?1 AND superseded_by IS NULL",
@@ -49,10 +58,6 @@ pub fn compact_category_to_budget(
         )?;
         if current > max_rows {
             let excess = current - max_rows;
-            let order = match cfg.evict_order {
-                MemoryEvictOrder::Value => "importance ASC, created_at ASC",
-                MemoryEvictOrder::Oldest => "created_at ASC",
-            };
             let sql = format!(
                 "DELETE FROM memories WHERE id IN (
                     SELECT id FROM memories
@@ -78,10 +83,6 @@ pub fn compact_category_to_budget(
             if current_bytes <= max_bytes {
                 break;
             }
-            let order = match cfg.evict_order {
-                MemoryEvictOrder::Value => "importance ASC, created_at ASC",
-                MemoryEvictOrder::Oldest => "created_at ASC",
-            };
             let sql = format!(
                 "DELETE FROM memories WHERE id = (
                     SELECT id FROM memories
@@ -178,7 +179,7 @@ mod tests {
 
     fn live_bytes(conn: &Connection, category: &str) -> u64 {
         conn.query_row(
-            "SELECT COALESCE(SUM(LENGTH(content)), 0) \
+            "SELECT COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) \
              FROM memories WHERE category = ?1 AND superseded_by IS NULL",
             params![category],
             |r| r.get(0),
@@ -225,8 +226,8 @@ mod tests {
                     ("new", "z", 0.5, false),
                 ],
             );
-            let writers = [Connection::open(&path)?, Connection::open(&path)?];
-            for writer in &writers {
+            let mut writers = [Connection::open(&path)?, Connection::open(&path)?];
+            for writer in &mut writers {
                 writer.busy_handler(Some(wait_for_write))?;
             }
 
@@ -369,7 +370,7 @@ mod tests {
     #[test]
     fn byte_cap_terminates_when_only_pinned_rows_remain() {
         let conn = Connection::open_in_memory().unwrap();
-        let body = "x".repeat(100);
+        let body = "🦀".repeat(25); // 100 UTF-8 bytes, 25 characters
         seed(
             &conn,
             &[

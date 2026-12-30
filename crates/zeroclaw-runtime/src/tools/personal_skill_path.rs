@@ -398,7 +398,7 @@ mod tests {
     use zeroclaw_config::policy::SecurityPolicy;
     use zeroclaw_config::schema::Config;
     use zeroclaw_tools::file_write::FileWriteTool;
-    use zeroclaw_tools::wrappers::{PathGuardedTool, RateLimitedTool};
+    use zeroclaw_tools::wrappers::{PathAccessMode, PathGuardedTool, RateLimitedTool};
 
     use super::PersonalSkillShell;
 
@@ -437,6 +437,7 @@ mod tests {
                     "hbcdc".to_string(),
                 ),
                 security.clone(),
+                PathAccessMode::Write,
             ),
             security,
         );

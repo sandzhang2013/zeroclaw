@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm';
 import { useAgent, type ChatMessage } from '@/contexts/AgentContext';
 import { labelForProviderRef, resolveProviderRefArg } from '@/contexts/modelPicker.logic';
 import SessionPicker from '@/components/SessionPicker';
+import RouteUsage from '@/components/RouteUsage';
 import { useAvailableAgents, useNavAccess } from '@/hooks/useNavAccess';
 import { NotAvailable } from '@/components/auth/NotAvailable';
 import { Button, Card } from '@/components/ui';
@@ -333,6 +334,12 @@ export function AgentChatInner({
     startsConversationOnSend,
     unsentMessage,
     takeUnsentMessage,
+    checkCodexUsage,
+    codexUsageAvailable,
+    routeReady,
+    activeRoute,
+    liveConversationUsage,
+    modelInfoVersion,
   } = useAgent();
   // A signed-in account without the operator dashboard cannot switch the
   // model, upload, or open the workspace. The workbench has no OIDC session,
@@ -714,6 +721,7 @@ export function AgentChatInner({
 
   const [voiceSubmitRequested, setVoiceSubmitRequested] = useState<string | null>(null);
   const cancelVoiceCapture = useRef<(() => void) | null>(null);
+  const cancelVoiceAutoSend = useRef<(() => void) | null>(null);
   const handleSend = () => {
     const trimmed = input.trim();
     const ready = attachments.filter((a) => a.status === 'ready');
@@ -948,6 +956,8 @@ export function AgentChatInner({
 
   const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
+    // Typing takes the draft back from dictation; it must not be sent without a click.
+    cancelVoiceAutoSend.current?.();
     applyInput(value);
     // Show the command popover while typing the command token (a single
     // leading '/' with no space yet). Hide once the user moves to arguments or
@@ -1206,6 +1216,21 @@ export function AgentChatInner({
           {!isWorkbench && operator && !conversationPerSocket && (
             <>
               <SessionPicker agentAlias={agentAlias} />
+              <RouteUsage
+                key={sessionId}
+                activeRoute={activeRoute}
+                currentModel={currentModel}
+                codexUsageAvailable={codexUsageAvailable}
+                routeReady={routeReady}
+                liveUsage={liveConversationUsage}
+                agentAlias={agentAlias}
+                modelInfoVersion={modelInfoVersion}
+                switching={modelLoading}
+                connected={connected}
+                busy={typing}
+                sessionId={sessionId}
+                fetchUsage={checkCodexUsage}
+              />
               <Link
                 to={`/agent/${encodeURIComponent(agentAlias)}/workspace`}
                 className="inline-flex items-center gap-1 px-2 h-6 rounded-[var(--radius-md)] text-xs font-medium text-pc-text-secondary transition-colors hover:text-pc-text hover:bg-[var(--pc-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]"
@@ -1508,6 +1533,7 @@ export function AgentChatInner({
             <BrowserVoiceControls
               key={draftKey}
               captureRef={cancelVoiceCapture}
+              autoSendCancelRef={cancelVoiceAutoSend}
               onSilence={() => setVoiceSubmitRequested(draftKey)}
               messages={messages}
               hydrated={hydrated}
