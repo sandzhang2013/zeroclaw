@@ -2937,6 +2937,11 @@ pub async fn run_gateway_with_plugin_webhooks(
         .route("/api/status", get(dashboard_core::status))
         .route("/api/workbench/home", get(api_workbench::handle_workbench_home))
         .route(
+            "/api/workbench/models",
+            get(api_workbench::handle_workbench_models_get)
+                .put(api_workbench::handle_workbench_models_put),
+        )
+        .route(
             "/api/workbench/home/catalog",
             get(api_workbench::handle_workbench_home_catalog_get)
                 .put(api_workbench::handle_workbench_home_catalog_put),

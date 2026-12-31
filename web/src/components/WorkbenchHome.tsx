@@ -10,7 +10,15 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { t, getLocale } from '@/lib/i18n';
-import { getStatus, getWorkbenchHome, listPersonalSkills, type PersonalSkillSummary } from '@/lib/api';
+import {
+  getStatus,
+  getWorkbenchHome,
+  getWorkbenchModels,
+  listPersonalSkills,
+  putWorkbenchModel,
+  type PersonalSkillSummary,
+  type WorkbenchModelChoice,
+} from '@/lib/api';
 import { DEFAULT_FOLDER_ID, type WorkbenchFolder } from '@/pages/ChatWorkspace';
 import { AutonomySelect } from '@/components/AutonomySelect';
 import { QuickPromptButton, QuickPromptSendHint } from '@/components/QuickPromptButton';
@@ -72,6 +80,11 @@ export function WorkbenchHome({
   const [installedSkill, setInstalledSkill] = useState<InstalledSkillPick | null>(null);
   const [installedSkills, setInstalledSkills] = useState<PersonalSkillSummary[]>([]);
   const [model, setModel] = useState<string>('');
+  const [modelRef, setModelRef] = useState<string>('');
+  const [modelChoices, setModelChoices] = useState<WorkbenchModelChoice[]>([]);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  const modelWrapRef = useRef<HTMLDivElement>(null);
   const maxAutonomy = maxAutonomyForRole(userRole);
   const homeScope = userId ? `home:${userId}` : 'home';
   const [autonomy, setAutonomy] = useState<WorkbenchAutonomy>(() =>
@@ -96,15 +109,35 @@ export function WorkbenchHome({
 
   useEffect(() => {
     let cancelled = false;
-    getStatus(agentAlias)
-      .then((status) => {
-        if (!cancelled) setModel(status.model || agentAlias);
+    getWorkbenchModels(agentAlias)
+      .then((listed) => {
+        if (cancelled) return;
+        setModelChoices(listed.models);
+        setModelRef(listed.current ?? '');
+        const current = listed.models.find((choice) => choice.ref === listed.current);
+        setModel(current?.label || listed.current || agentAlias);
       })
       .catch(() => {
-        if (!cancelled) setModel(agentAlias);
+        getStatus(agentAlias)
+          .then((status) => {
+            if (!cancelled) setModel(status.model || agentAlias);
+          })
+          .catch(() => {
+            if (!cancelled) setModel(agentAlias);
+          });
       });
     return () => { cancelled = true; };
   }, [agentAlias]);
+
+  useEffect(() => {
+    function onDoc(e: MouseEvent) {
+      if (modelWrapRef.current && !modelWrapRef.current.contains(e.target as Node)) {
+        setModelOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -498,13 +531,52 @@ export function WorkbenchHome({
                 />
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="inline-flex min-w-0 items-center gap-1 text-sm">
-                  <span className="max-w-[14rem] truncate text-pc-text-secondary">
-                    {model || t('workbench.home_model_loading')}
-                  </span>
-                  <span className="shrink-0 text-pc-text-muted">{t('workbench.home_model_effort')}</span>
-                  <ChevronDown className="size-3 shrink-0 text-pc-text-muted" />
-                </span>
+                <div ref={modelWrapRef} className="relative">
+                  <button
+                    type="button"
+                    disabled={modelBusy || modelChoices.length === 0}
+                    onClick={() => setModelOpen((open) => !open)}
+                    className="inline-flex min-w-0 items-center gap-1 text-sm disabled:opacity-60"
+                    aria-expanded={modelOpen}
+                    aria-label={t('agent.select_model')}
+                  >
+                    <span className="max-w-[14rem] truncate text-pc-text-secondary">
+                      {model || t('workbench.home_model_loading')}
+                    </span>
+                    <span className="shrink-0 text-pc-text-muted">{t('workbench.home_model_effort')}</span>
+                    <ChevronDown className="size-3 shrink-0 text-pc-text-muted" />
+                  </button>
+                  {modelOpen && modelChoices.length > 0 && (
+                    <div className="absolute bottom-[calc(100%+8px)] right-0 z-50 max-h-60 min-w-[12rem] overflow-y-auto rounded-[var(--radius-md)] border border-pc-border bg-pc-elevated py-1 shadow-[var(--pc-shadow-md)]">
+                      {modelChoices.map((choice) => (
+                        <button
+                          key={choice.ref}
+                          type="button"
+                          onClick={() => {
+                            setModelOpen(false);
+                            if (choice.ref === modelRef || modelBusy) return;
+                            setModelBusy(true);
+                            void putWorkbenchModel(agentAlias, choice.ref)
+                              .then((listed) => {
+                                setModelChoices(listed.models);
+                                setModelRef(listed.current ?? choice.ref);
+                                const current = listed.models.find((item) => item.ref === (listed.current ?? choice.ref));
+                                setModel(current?.label || choice.label);
+                              })
+                              .finally(() => setModelBusy(false));
+                          }}
+                          className={`block w-full truncate px-3 py-2 text-left text-xs ${
+                            choice.ref === modelRef
+                              ? 'bg-pc-accent/10 text-pc-accent'
+                              : 'text-pc-text hover:bg-[var(--pc-hover)]'
+                          }`}
+                        >
+                          {choice.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   disabled

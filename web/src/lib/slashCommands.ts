@@ -37,15 +37,19 @@ export const COMMANDS: readonly CommandSpec[] = [
 ] as const;
 
 /**
- * Commands that change the agent for everyone (`/model` writes its config) or
- * need the upload endpoint. A signed-in account without the operator dashboard
- * can use neither.
+ * `/upload` stays on the operator dashboard. `/model` is also offered when
+ * `allowModel` is set, which the workbench does for every signed-in role.
  */
-const OPERATOR_COMMANDS: ReadonlySet<CommandName> = new Set(['model', 'upload']);
+const OPERATOR_COMMANDS: ReadonlySet<CommandName> = new Set(['upload']);
 
-/** The commands offered to this caller; everything when `operator` is true. */
-export function commandsFor(operator: boolean): readonly CommandSpec[] {
-  return operator ? COMMANDS : COMMANDS.filter((c) => !OPERATOR_COMMANDS.has(c.name));
+/** The commands offered to this caller. `allowModel` defaults to `operator`. */
+export function commandsFor(operator: boolean, allowModel = operator): readonly CommandSpec[] {
+  return COMMANDS.filter((command) => {
+    if (command.name === 'upload') return operator;
+    if (command.name === 'model') return allowModel;
+    if (OPERATOR_COMMANDS.has(command.name)) return operator;
+    return true;
+  });
 }
 
 export interface ParsedCommand {

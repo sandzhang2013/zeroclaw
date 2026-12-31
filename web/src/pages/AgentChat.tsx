@@ -350,7 +350,10 @@ export function AgentChatInner({
   const operator = userRole !== undefined
     ? canOpenDashboard(userRole)
     : useNavAccess().operatorPages;
-  const commands = useMemo(() => commandsFor(operator), [operator]);
+  // Every workbench role may switch the agent model. Dashboard accounts still
+  // follow the operator-pages gate.
+  const canSwitchModel = userRole !== undefined || operator;
+  const commands = useMemo(() => commandsFor(operator, canSwitchModel), [operator, canSwitchModel]);
   // The command popover shows while the box holds only a command token (a
   // single leading '/' with no space yet) that matches at least one command.
   const commandHintFor = useCallback((value: string): boolean => (
@@ -664,7 +667,7 @@ export function AgentChatInner({
         return true;
 
       case 'model': {
-        if (!operator) {
+        if (!canSwitchModel) {
           addLocalMessage(t('auth.not_available'));
           return true;
         }
@@ -717,7 +720,7 @@ export function AgentChatInner({
         addLocalMessage(t('agent.cmd_unknown').replace('{cmd}', `/${command}`));
         return true;
     }
-  }, [addLocalMessage, clearAllMessages, startNewSession, currentModel, availableModels, modelLabels, switchModel, modelLoading, operator]);
+  }, [addLocalMessage, clearAllMessages, startNewSession, currentModel, availableModels, modelLabels, switchModel, modelLoading, operator, canSwitchModel]);
 
   const [voiceSubmitRequested, setVoiceSubmitRequested] = useState<string | null>(null);
   const cancelVoiceCapture = useRef<(() => void) | null>(null);
@@ -1643,7 +1646,7 @@ export function AgentChatInner({
                       : t('agent.disconnected_status')}
                 />
                 <div className="flex items-center gap-1.5">
-                  {operator ? (
+                  {canSwitchModel ? (
                   <div className="relative" ref={modelDropdownRef}>
                     <button
                       ref={modelButtonRef}
