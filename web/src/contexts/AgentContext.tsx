@@ -31,6 +31,8 @@ import {
   resolveAliasSource,
   listProps,
   getStatus,
+  getWorkbenchModels,
+  putWorkbenchModel,
   getSessionMessages,
   getSessionState,
   abortSession,
@@ -345,7 +347,7 @@ export interface AgentProviderProps {
   /** Frozen workbench identity. Used only as a localStorage key prefix so
    * mock-user switches do not reuse another user's gateway session UUID. */
   userId?: string;
-  /** When set, ops-only `/api/config/*` is skipped unless the role is 管理员. */
+  /** When set, the workbench model list is used instead of ops-only `/api/config/*`. */
   userRole?: string;
   /**
    * Conversation to open. Omit to resume the alias's last one. The workspace
@@ -1883,16 +1885,32 @@ export function AgentProvider({
 
         let activeModel = status.model;
 
-        const allowOpsConfig =
-          (userRole === undefined || canOpenDashboard(userRole))
-          && navAccessFor(getOidcSession()).operatorPages;
+        // The workbench has no dashboard session. Every signed-in role reads
+        // the user-facing model list; config routes stay ops-only.
+        if (userRole !== undefined) {
+          try {
+            const listed = await getWorkbenchModels(agentAlias);
+            if (cancelled) return;
+            const labels: Record<string, string> = {};
+            for (const choice of listed.models) labels[choice.ref] = choice.label;
+            setCurrentModel(listed.current ?? activeModel);
+            setAvailableModels(listed.models.map((choice) => choice.ref));
+            setModelLabels(labels);
+          } catch {
+            if (cancelled) return;
+            setCurrentModel(activeModel);
+            setAvailableModels(activeModel ? [activeModel] : []);
+            setModelLabels({});
+          }
+          return;
+        }
+
+        const allowOpsConfig = navAccessFor(getOidcSession()).operatorPages;
         if (!allowOpsConfig) {
           setCurrentModel(activeModel);
-          // A signed-in account without the operator dashboard cannot switch
-          // models. The workbench still shows the agent's current model.
-          setAvailableModels(
-            navAccessFor(getOidcSession()).operatorPages && activeModel ? [activeModel] : [],
-          );
+          // A signed-in dashboard account without the operator pages cannot
+          // switch models.
+          setAvailableModels([]);
           setModelLabels({});
           return;
         }
@@ -2081,7 +2099,11 @@ export function AgentProvider({
       // Per-agent switch: write THIS agent's own model_provider ref (multi-agent
       // / schema V3). `model` here is a provider ref (e.g. "kilo.minimax_m3").
       // The global `model`/`default_model` keys were removed in V3.
-      await putProp(`agents.${agentAlias}.model_provider`, model);
+      if (userRole !== undefined) {
+        await putWorkbenchModel(agentAlias, model);
+      } else {
+        await putProp(`agents.${agentAlias}.model_provider`, model);
+      }
       // The write-phase watchdog may have fired (or a newer switch may have
       // superseded this one) while the request was in flight. Bail before
       // touching the live socket so we never tear it down after giving up.
@@ -2171,7 +2193,7 @@ export function AgentProvider({
       setModelLoading(false);
       setError(err instanceof Error ? err.message : t('agent.failed_switch_model'));
     }
-  }, [attachSocketCallbacks, modelLoading, typing, agentAlias, foldTurnStream, publishThinkingClock, perSocket, scopedSessionId, abortLiveSession]);
+  }, [attachSocketCallbacks, modelLoading, typing, agentAlias, foldTurnStream, publishThinkingClock, perSocket, scopedSessionId, abortLiveSession, userRole]);
 
   const deleteMessage = useCallback((id: string) => {
     localMessageMutationVersionRef.current += 1;

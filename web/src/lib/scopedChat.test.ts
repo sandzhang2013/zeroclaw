@@ -57,3 +57,7 @@ test("operators keep every command; scoped accounts lose /model and /upload", ()
   assert.equal(helpText(commandsFor(false)).includes("/upload"), false);
   assert.ok(helpText().includes("/model"));
 });
+
+test("a workbench role keeps /model and still loses /upload", () => {
+  assert.deepEqual(commandsFor(false, true).map((c) => c.name), ["help", "clear", "new", "model"]);
+});

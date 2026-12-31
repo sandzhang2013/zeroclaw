@@ -462,6 +462,34 @@ export function getStatus(agent?: string): Promise<StatusResponse> {
   return apiFetch<StatusResponse>(`/api/status${qs}`);
 }
 
+export interface WorkbenchModelChoice {
+  ref: string;
+  label: string;
+}
+
+export interface WorkbenchModelsResponse {
+  current: string | null;
+  models: WorkbenchModelChoice[];
+}
+
+/** Configured provider refs any signed-in workbench role may switch to. */
+export function getWorkbenchModels(agent: string): Promise<WorkbenchModelsResponse> {
+  return apiFetch<WorkbenchModelsResponse>(
+    `/api/workbench/models?agent=${encodeURIComponent(agent)}`,
+  );
+}
+
+/** Point one agent at a configured provider ref. Any workbench role may call this. */
+export function putWorkbenchModel(
+  agent: string,
+  modelProvider: string,
+): Promise<WorkbenchModelsResponse> {
+  return apiFetch<WorkbenchModelsResponse>("/api/workbench/models", {
+    method: "PUT",
+    body: JSON.stringify({ agent, model_provider: modelProvider }),
+  });
+}
+
 /** Resolved homepage tabs/chips. Ops edit the nested catalog at `/api/workbench/home/catalog`. */
 export function getWorkbenchHome(locale?: string): Promise<WorkbenchHomeCatalog> {
   const qs = locale ? `?locale=${encodeURIComponent(locale)}` : "";

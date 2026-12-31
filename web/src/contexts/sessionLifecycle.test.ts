@@ -127,6 +127,25 @@ globalThis.fetch = async (input, init) => {
   let body: unknown;
   if (url.includes('/api/config/catalog')) body = { providers: [] };
   else if (url.includes('/api/status')) body = { model: 'test-model' };
+  else if (url.includes('/api/workbench/models') && init?.method === 'PUT') {
+    const request = JSON.parse(String(init.body)) as { agent: string; model_provider: string };
+    configPutCalls.push({ path: `agents.${request.agent}.model_provider`, value: request.model_provider });
+    body = {
+      current: request.model_provider,
+      models: [
+        { ref: 'openrouter.alpha', label: 'model-a' },
+        { ref: 'openrouter.beta', label: 'model-b' },
+      ],
+    };
+  } else if (url.includes('/api/workbench/models')) {
+    body = {
+      current: 'openrouter.alpha',
+      models: [
+        { ref: 'openrouter.alpha', label: 'model-a' },
+        { ref: 'openrouter.beta', label: 'model-b' },
+      ],
+    };
+  }
   else if (url.includes('/api/config/prop') && init?.method === 'PUT') {
     const request = JSON.parse(String(init.body)) as ConfigPutRequest;
     configPutCalls.push(request);
@@ -333,6 +352,7 @@ async function mountChat(
   runtime: FakeSessionRuntime,
   includeChat = false,
   reservedSessionIds?: readonly string[],
+  userRole?: string,
 ): Promise<MountedChat> {
   let currentContext: AgentContextValue | null = null;
   const drafts = new Map<string, string>();
@@ -359,6 +379,7 @@ async function mountChat(
             agentAlias: 'ops',
             sessionRuntime: runtime,
             reservedSessionIds,
+            userRole,
             children: createElement(
               React.Fragment,
               null,
@@ -367,7 +388,7 @@ async function mountChat(
                 ? createElement(
                   DraftContext.Provider,
                   { value: draftStore },
-                  createElement(AgentChatInner, { agentAlias: 'ops' }),
+                  createElement(AgentChatInner, { agentAlias: 'ops', userRole }),
                 )
                 : null,
             ),
@@ -1313,6 +1334,22 @@ test('a paired browser keeps model switching, upload and the workspace link', as
   assert.equal(controls.attach, true);
   assert.equal(controls.workspaceLink, true);
   assert.equal(controls.modelReadOnly.length, 0);
+  await unmount(mounted.renderer);
+});
+
+test('a workbench user can switch models without the operator dashboard', async () => {
+  const runtime = new FakeSessionRuntime();
+  const mounted = await mountChat(runtime, true, undefined, '普通用户');
+  await openSocket(runtime, 0);
+  await settle();
+  const controls = chatControls(mounted.renderer);
+  assert.equal(controls.modelReadOnly.length, 0);
+  assert.deepEqual(mounted.context().availableModels, ['openrouter.alpha', 'openrouter.beta']);
+  await act(async () => { await mounted.context().switchModel('openrouter.beta'); });
+  assert.deepEqual(configPutCalls, [{
+    path: 'agents.ops.model_provider',
+    value: 'openrouter.beta',
+  }]);
   await unmount(mounted.renderer);
 });
 
